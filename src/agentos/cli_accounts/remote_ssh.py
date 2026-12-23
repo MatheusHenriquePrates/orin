@@ -747,25 +747,33 @@ def collect_stageable_media_files(
 
 _REMOTE_MCP_PORT_LOCK = threading.Lock()
 _RECENT_REMOTE_MCP_PORTS: deque[int] = deque(maxlen=256)
+# Below every ephemeral range Linux hands out on its own (32768-60999 by default, often lowered to 15000).
+REMOTE_MCP_PORT_MIN = 10_500
+REMOTE_MCP_PORT_MAX = 14_900
+
+
+def is_remote_port_forwarding_failed(stderr_text: str | None) -> bool:
+    """Return True when OpenSSH exited because the reverse tunnel listen port was busy."""
+    return "remote port forwarding failed" in str(stderr_text or "").lower()
 
 
 def choose_remote_mcp_port(*, exclude: Collection[int] = ()) -> int:
-    """Pick an unprivileged loopback port for the SSH reverse MCP tunnel without recent collisions."""
+    """Pick an unprivileged loopback port below the Linux ephemeral range without recent collisions."""
     rng = random.SystemRandom()
     excluded = set(exclude)
     with _REMOTE_MCP_PORT_LOCK:
         recent = set(_RECENT_REMOTE_MCP_PORTS)
         for _ in range(64):
-            cand = rng.randint(38_000, 58_000)
+            cand = rng.randint(REMOTE_MCP_PORT_MIN, REMOTE_MCP_PORT_MAX)
             if cand not in recent and cand not in excluded:
                 _RECENT_REMOTE_MCP_PORTS.append(cand)
                 return cand
         for _ in range(64):
-            cand = rng.randint(38_000, 58_000)
+            cand = rng.randint(REMOTE_MCP_PORT_MIN, REMOTE_MCP_PORT_MAX)
             if cand not in excluded:
                 _RECENT_REMOTE_MCP_PORTS.append(cand)
                 return cand
-        cand = rng.randint(38_000, 58_000)
+        cand = rng.randint(REMOTE_MCP_PORT_MIN, REMOTE_MCP_PORT_MAX)
         _RECENT_REMOTE_MCP_PORTS.append(cand)
         return cand
 

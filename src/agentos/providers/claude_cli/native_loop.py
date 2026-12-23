@@ -1696,6 +1696,19 @@ class NativeTurnHandle:
         tail = self._build_output_tail()
         stderr_tail = "".join(self._stderr_chunks).strip() or tail
         if not self._had_visible_output and self._parser.init is None:
+            from agentos.cli_accounts.remote_ssh import is_remote_port_forwarding_failed
+
+            if is_remote_port_forwarding_failed(stderr_tail):
+                # The tunnel port was taken on the remote host. The turn starts over with another port, like any network
+                # failure, and the CLI's circuit breaker stays closed: nothing is wrong with the CLI.
+                raise ProviderTransportError(
+                    f"SSH remote port forwarding failed (code={self._exit_code}): {stderr_tail}",
+                    status_code=503,
+                    exhausted=False,
+                    end_reason="remote_port_forwarding_failed",
+                    output_tail=tail,
+                    exit_code=self._exit_code,
+                )
             raise NativeLoopUnavailable(
                 f"Claude CLI exited before initialization (code={self._exit_code}): {stderr_tail}",
                 status_code=503,

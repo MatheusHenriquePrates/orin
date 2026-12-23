@@ -22,6 +22,8 @@ from .profile import RuntimeProfile
 _VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$")
 _SHA256_HEX = re.compile(r"^[A-Fa-f0-9]{64}$")
 _REPOSITORY = os.environ.get("ORIN_RELEASE_REPOSITORY", "MatheusHenriquePrates/orin")
+# The phone app is not built by this fork: its download stays on the official repository.
+_ANDROID_REPOSITORY = "carlos-edu2367/orin"
 _LATEST_RELEASE_CACHE_TTL_SECONDS = 300.0
 _ANDROID_APK_FAILURE_CACHE_TTL_SECONDS = 15.0
 _LATEST_RELEASE_CACHE_LOCK = threading.Lock()
@@ -114,7 +116,7 @@ def default_android_apk_urls(version: str | None = None) -> tuple[str, str]:
     """Return ``(direct_apk_download_url, releases_page_url)`` for the official GitHub repo."""
     from agentos.version import __version__
 
-    repo = release_repository()
+    repo = (os.environ.get("ORIN_RELEASE_REPOSITORY") or "").strip() or _ANDROID_REPOSITORY
     raw_ver = (version or __version__ or "1.0.0").strip().lstrip("v")
     safe_ver = raw_ver if _VERSION.fullmatch(raw_ver) else "1.0.0"
     apk_url = f"https://github.com/{repo}/releases/download/v{safe_ver}/orin-pulse-v{safe_ver}-universal.apk"
