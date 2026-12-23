@@ -2128,14 +2128,22 @@ class AgenticTurnRuntime:
 
                 conv_id = str(turn.get("conversation_id") or "")
                 since_mono = getattr(self, "_started_mono", None)
-                if (
-                    not is_subagent
-                    and not bool(turn.get("is_subagent"))
+                main_turn = bool(not is_subagent and not bool(turn.get("is_subagent")) and conv_id)
+                pending_background = bool(
+                    main_turn
                     and not final_iteration
-                    and conv_id
                     and has_pending_background_work(conv_id, self.toolset, since_monotonic=since_mono)
-                    and self._bg_continuations < MAX_BACKGROUND_CONTINUATIONS
-                ):
+                )
+                if main_turn:
+                    from .background_agents import BACKGROUND_AGENTS
+                    from .person_request import stops_for_person
+
+                    needs_person = stops_for_person(turn, "".join(text_parts))
+                    BACKGROUND_AGENTS.hold_for_person(conv_id, held=needs_person)
+                    if needs_person:
+                        # The question stays last on the screen; what is still running reports on the next turn.
+                        pending_background = False
+                if pending_background and self._bg_continuations < MAX_BACKGROUND_CONTINUATIONS:
                     self._bg_continuations += 1
                     self._life(
                         turn,
@@ -2166,13 +2174,7 @@ class AgenticTurnRuntime:
                         self._inject_queued_inputs(turn, messages)
                         self._life(turn, "running")
                         continue
-                elif (
-                    not is_subagent
-                    and not bool(turn.get("is_subagent"))
-                    and not final_iteration
-                    and conv_id
-                    and has_pending_background_work(conv_id, self.toolset, since_monotonic=since_mono)
-                ):
+                elif pending_background:
                     _LOGGER.warning(
                         "turn %s reached MAX_BACKGROUND_CONTINUATIONS=%d with pending background work: %s",
                         turn_id,

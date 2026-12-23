@@ -179,6 +179,9 @@ def builtin_tool_reminder(tool_name: str, alternatives: Sequence[str], *, prefix
         lines.append("Nothing replaces it here: go on with the task using the tools you have.")
     return "\n".join(lines)
 
+# The CLI needs a number even when the turn has no iteration ceiling (Code mode).
+DEFAULT_CLI_MAX_TURNS = 1_000
+
 _REFUSAL_REASONS: dict[str, str] = {
     "REPEATED_TOOL_FAILURE": "the same tool call failed 3 times in a row",
     "WAITING_USER": "the turn is waiting for the person's answer",
@@ -3942,7 +3945,7 @@ class NativeTurnRunner:
             _LOGGER.warning("claude_cli native turn refused: unsafe working directory %s", native_cwd, exc_info=True)
             return self.runtime._fail(self.turn, "PROVIDER_STREAM_NOT_STARTED", 1, 0)
         limits = self.runtime.limits
-        max_turns = int(limits.max_iterations or 200)
+        max_turns = int(limits.max_iterations or DEFAULT_CLI_MAX_TURNS)
         if limits.max_turns is not None and limits.max_turns > 0:
             max_turns = min(max_turns, int(limits.max_turns))
         # The classic loop fails with MAX_TURNS when that limit is the binding one.
@@ -4576,12 +4579,26 @@ class NativeTurnRunner:
                                     break
 
                     since_mono = getattr(self.runtime, "_started_mono", None)
-                    if (
+                    pending_background = bool(
                         not closing_sent
                         and not turns_used
                         and not is_subagent_turn
                         and conv_id
                         and has_pending_background_work(conv_id, bg_toolset, since_monotonic=since_mono)
+                    )
+                    if not closing_sent and not is_subagent_turn and conv_id:
+                        from .background_agents import BACKGROUND_AGENTS
+                        from .person_request import stops_for_person
+
+                        last_segments = sink.finalized_segments()
+                        last_text = str(last_segments[-1].get("text") or "") if last_segments else sink.settled_assistant_text()
+                        needs_person = stops_for_person(self.turn, last_text)
+                        BACKGROUND_AGENTS.hold_for_person(conv_id, held=needs_person)
+                        if needs_person:
+                            # The question stays last on the screen; what is still running reports on the next turn.
+                            pending_background = False
+                    if (
+                        pending_background
                         and self.runtime._bg_continuations < MAX_BACKGROUND_CONTINUATIONS
                     ):
                         self.runtime._bg_continuations += 1
@@ -4669,13 +4686,7 @@ class NativeTurnRunner:
                             self.runtime._life(self.turn, "running")
                             next_process = True
                             break
-                    elif (
-                        not closing_sent
-                        and not turns_used
-                        and not is_subagent_turn
-                        and conv_id
-                        and has_pending_background_work(conv_id, bg_toolset, since_monotonic=since_mono)
-                    ):
+                    elif pending_background:
                         _LOGGER.warning(
                             "turn %s reached MAX_BACKGROUND_CONTINUATIONS=%d with pending background work: %s",
                             self.turn.get("turn_id"),

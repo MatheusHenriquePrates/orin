@@ -125,6 +125,27 @@ class BackgroundAgentRegistry:
         self._executors: dict[str, ThreadPoolExecutor] = {}
         self._progress_trackers: dict[str, Any] = {}
         self._pulse_engine: Engine | None = None
+        # Conversations whose last answer waits for the person: reports stay unnotified until their next turn.
+        self._held_for_person: set[str] = set()
+
+    def hold_for_person(self, conversation_id: str, *, held: bool = True) -> None:
+        """The turn ended on a question: a subagent that finishes must not open a new answer on top of it.
+
+        ``held=False`` undoes it when the turn went on (a hook, a check) and then ended without needing the person.
+        """
+        conv_id = str(conversation_id or "")
+        if not conv_id:
+            return
+        with self._cond:
+            if held:
+                self._held_for_person.add(conv_id)
+                self._callbacks.pop(conv_id, None)
+            else:
+                self._held_for_person.discard(conv_id)
+
+    def held_for_person(self, conversation_id: str) -> bool:
+        with self._cond:
+            return str(conversation_id or "") in self._held_for_person
 
     def set_pulse_engine(self, engine: Engine | None) -> None:
         """Register the DB engine so finished background subagents can emit ``pulse.task.finished``."""
@@ -190,6 +211,7 @@ class BackgroundAgentRegistry:
         with self._cond:
             self._active_turns[conv_id] = self._active_turns.get(conv_id, 0) + 1
             self._callbacks.pop(conv_id, None)
+            self._held_for_person.discard(conv_id)
 
     def _maybe_retire_executor_locked(self, conv_id: str) -> ThreadPoolExecutor | None:
         if not conv_id:
@@ -224,6 +246,7 @@ class BackgroundAgentRegistry:
         retired: ThreadPoolExecutor | None = None
         with self._cond:
             self._active_turns.pop(conv_id, None)
+            self._held_for_person.discard(conv_id)
             self._callbacks.pop(conv_id, None)
             self._active_waiters.pop(conv_id, None)
             entries = self._by_conv.pop(conv_id, {})
@@ -469,6 +492,8 @@ class BackgroundAgentRegistry:
             return
         pending_entries: list[BackgroundAgentEntry] = []
         with self._cond:
+            if conv_id in self._held_for_person:
+                return
             self._callbacks[conv_id] = [callback]
             if self._active_waiters.get(conv_id, 0) <= 0 and self._active_turns.get(conv_id, 0) <= 0:
                 conv_map = self._by_conv.get(conv_id, {})
@@ -488,6 +513,7 @@ class BackgroundAgentRegistry:
             self._by_conv.clear()
             self._by_id.clear()
             self._callbacks.clear()
+            self._held_for_person.clear()
             self._active_waiters.clear()
             self._active_turns.clear()
             self._histories.clear()

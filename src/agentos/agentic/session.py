@@ -606,6 +606,7 @@ def build_system_prompt(
             "- Use `ask_user` when a decision or missing detail genuinely blocks progress. It accepts a batch of independent questions, each in checkbox, single_choice, or text mode.",
             "- A checkbox or single-choice question always lets the person add a note instead. Do not mark a question as required or infer a missing selection.",
             "- After calling `ask_user`, stop the current task and wait for the person's next message. Their answer starts a follow-up turn with the normal conversation history.",
+            "- Subagents or background jobs may still be running when you need the person. End your message with the question: Orin stops there, keeps the question last on the screen and hands you the finished reports together with the answer. When you do not need them, do not end with a question or a request.",
         ]
     if "use_skill" in tool_names:
         skill_label = label("use_skill")
@@ -7593,14 +7594,40 @@ class TurnSession:
         if str(self.turn.get("initiator_kind") or "person") == "subagent":
             return
         try:
-            from agentos.pipelines.goal import goal_turn_context
+            from agentos.pipelines.goal import goal_is_running, goal_turn_context
 
+            if isinstance(self.turn, dict):
+                self.turn["goal_running"] = goal_is_running(self.chat_store, self.turn)
             text = goal_turn_context(self.chat_store, self.turn)
         except Exception:  # noqa: BLE001 - the directive is advice; a broken lookup never fails a turn
             logger.exception("the goal directive could not be loaded")
             return
         if text:
             self._reminders.add("goal", text, key="goal-directive")
+
+    def _apply_held_subagent_reports(self) -> None:
+        """Subagents that finished while the previous answer waited for the person: their reports reach this turn now."""
+        conv_id = str(self.turn.get("conversation_id") or "")
+        if not conv_id or str(self.turn.get("initiator_kind") or "person") == "subagent":
+            return
+        try:
+            finished = BACKGROUND_AGENTS.take_unnotified(conv_id)
+            if not finished:
+                return
+            from agentos.permissions.taint import frame_untrusted_content
+
+            from .background_agents import format_subagent_notifications
+
+            body = format_subagent_notifications(finished, still_running=BACKGROUND_AGENTS.running(conv_id))
+            if body:
+                self._reminders.add(
+                    "subagent_reports",
+                    "These subagents finished while you were waiting for the person's answer:\n"
+                    + frame_untrusted_content(body, source_label="background subagent report", tag_prefix="subagent-report"),
+                    key="held-subagent-reports",
+                )
+        except Exception:  # noqa: BLE001 - a report is still readable with check_subagent
+            logger.exception("held subagent reports could not be delivered")
 
     def _apply_working_directories(self) -> None:
         """Give the workspace its checked additional directories and tell the model about them (W4)."""
@@ -9330,6 +9357,7 @@ class TurnSession:
         self._reminders = ReminderQueue()
         self._apply_working_directories()
         self._apply_goal_directive()
+        self._apply_held_subagent_reports()
         self._load_active_plugins()
         self._disk_skills = self._load_disk_skills(trusted_workspace)
         self._agent_definitions = self._load_agent_definitions(trusted_workspace)

@@ -136,7 +136,7 @@ Opener = Callable[..., Any]
 
 
 def default_repository() -> str:
-    return os.environ.get("ORIN_RELEASE_REPOSITORY", "carlos-edu2367/orin")
+    return os.environ.get("ORIN_RELEASE_REPOSITORY", "MatheusHenriquePrates/orin")
 
 
 def _validate_base_url(url: str, *, allow_insecure_http_for_tests: bool = False) -> str:

@@ -21,7 +21,7 @@ from .profile import RuntimeProfile
 
 _VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$")
 _SHA256_HEX = re.compile(r"^[A-Fa-f0-9]{64}$")
-_REPOSITORY = os.environ.get("ORIN_RELEASE_REPOSITORY", "carlos-edu2367/orin")
+_REPOSITORY = os.environ.get("ORIN_RELEASE_REPOSITORY", "MatheusHenriquePrates/orin")
 _LATEST_RELEASE_CACHE_TTL_SECONDS = 300.0
 _ANDROID_APK_FAILURE_CACHE_TTL_SECONDS = 15.0
 _LATEST_RELEASE_CACHE_LOCK = threading.Lock()
