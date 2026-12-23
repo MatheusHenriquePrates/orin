@@ -115,6 +115,8 @@ test.describe('Phase 7 — Settings (ref-14, ref-15, Voice) & Interactive Motion
   })
 
   test('4. Interactive Home (orin-home-interativa.html) triggers mascot celebration & 9 radial particles and passes Axe in dark & light mode', async ({ page }, testInfo) => {
+    // Reduced motion is this fork's default; the celebration only exists with motion on.
+    await page.addInitScript(() => window.localStorage.setItem('orin.theme.reduceMotion', 'false'))
     await page.goto('/')
     await applyTheme(page, 'dark')
 

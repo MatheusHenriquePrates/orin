@@ -67,7 +67,7 @@ describe('Phase 7 Task 1: SettingsNav, VoiceSettingsSection, and Reduce Motion',
   })
 
   describe('ThemeContext reduceMotion', () => {
-    it('defaults to false and toggles data-reduce-motion and body.reduce-motion class', () => {
+    it('defaults to true and toggles data-reduce-motion and body.reduce-motion class', () => {
       render(
         <ThemeProvider>
           <MotionProbe />
@@ -75,13 +75,7 @@ describe('Phase 7 Task 1: SettingsNav, VoiceSettingsSection, and Reduce Motion',
       )
 
       const probe = screen.getByTestId('motion-probe')
-      expect(probe).toHaveTextContent('full')
-      expect(document.documentElement.getAttribute('data-reduce-motion')).toBe('false')
-      expect(document.body.classList.contains('reduce-motion')).toBe(false)
-
-      fireEvent.click(probe)
       expect(probe).toHaveTextContent('reduced')
-      expect(window.localStorage.getItem('orin.theme.reduceMotion')).toBe('true')
       expect(document.documentElement.getAttribute('data-reduce-motion')).toBe('true')
       expect(document.body.classList.contains('reduce-motion')).toBe(true)
 
@@ -90,6 +84,12 @@ describe('Phase 7 Task 1: SettingsNav, VoiceSettingsSection, and Reduce Motion',
       expect(window.localStorage.getItem('orin.theme.reduceMotion')).toBe('false')
       expect(document.documentElement.getAttribute('data-reduce-motion')).toBe('false')
       expect(document.body.classList.contains('reduce-motion')).toBe(false)
+
+      fireEvent.click(probe)
+      expect(probe).toHaveTextContent('reduced')
+      expect(window.localStorage.getItem('orin.theme.reduceMotion')).toBe('true')
+      expect(document.documentElement.getAttribute('data-reduce-motion')).toBe('true')
+      expect(document.body.classList.contains('reduce-motion')).toBe(true)
     })
 
     it('survives localStorage SecurityError / QuotaExceededError without crashing', () => {
@@ -107,10 +107,10 @@ describe('Phase 7 Task 1: SettingsNav, VoiceSettingsSection, and Reduce Motion',
           </ThemeProvider>,
         )
         const probe = screen.getByTestId('motion-probe')
-        expect(probe).toHaveTextContent('full')
-        fireEvent.click(probe)
         expect(probe).toHaveTextContent('reduced')
-        expect(document.documentElement.getAttribute('data-reduce-motion')).toBe('true')
+        fireEvent.click(probe)
+        expect(probe).toHaveTextContent('full')
+        expect(document.documentElement.getAttribute('data-reduce-motion')).toBe('false')
       } finally {
         getItemSpy.mockRestore()
         setItemSpy.mockRestore()
@@ -206,6 +206,7 @@ describe('Phase 7 Task 1: SettingsNav, VoiceSettingsSection, and Reduce Motion',
 
   describe('PreferencesModal and RuntimeSettingsPage reduce motion toggles', () => {
     it('toggles reduceMotion from PreferencesModal appearance tab and RuntimeSettingsPage', () => {
+      window.localStorage.setItem('orin.theme.reduceMotion', 'false')
       const mockClient = createMockClient()
       render(
         <MemoryRouter initialEntries={['/settings/general']}>
