@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { parseServerTime } from '../../lib/serverTime'
 import type { ApiClient } from '../../api/client'
 import {
   getConversationOverview,
@@ -72,7 +73,7 @@ function cleanReadableDescription(value: string | null | undefined): string {
 function formatMessageClock(iso: string | null | undefined): string {
   if (!iso) return ''
   try {
-    const dt = new Date(iso)
+    const dt = new Date(parseServerTime(iso))
     if (Number.isNaN(dt.getTime())) return ''
     return ` · ${dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
   } catch {
@@ -587,8 +588,8 @@ export function AgentMapPopover({
 
     all.sort((a, b) => {
       if (a.isRunning !== b.isRunning) return a.isRunning ? -1 : 1
-      const ta = a.createdAt ? Date.parse(a.createdAt) : 0
-      const tb = b.createdAt ? Date.parse(b.createdAt) : 0
+      const ta = a.createdAt ? parseServerTime(a.createdAt) : 0
+      const tb = b.createdAt ? parseServerTime(b.createdAt) : 0
       return tb - ta
     })
 

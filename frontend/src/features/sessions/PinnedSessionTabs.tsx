@@ -1,4 +1,5 @@
 import { useState, type DragEvent, type ReactNode } from 'react'
+import { useTabStripScroll } from './useTabStripScroll'
 import { useLocation, useNavigate } from 'react-router-dom'
 import type { ApiClient } from '../../api/client'
 import { isPulseOrFriendMode } from '../../api/conversations'
@@ -54,6 +55,25 @@ export type PinnedSessionTabsProps = {
   fallback?: ReactNode
 }
 
+function TabArrow({ direction, enabled, onStep }: { direction: -1 | 1; enabled: boolean; onStep: (direction: -1 | 1) => void }) {
+  const label = direction < 0 ? 'Ver abas à esquerda' : 'Ver abas à direita'
+  return (
+    <button
+      type="button"
+      className="session-tabs__arrow"
+      data-testid={direction < 0 ? 'session-tabs-left' : 'session-tabs-right'}
+      aria-label={label}
+      title={label}
+      disabled={!enabled}
+      onClick={() => onStep(direction)}
+    >
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+        <path d={direction < 0 ? 'M10 3 5 8l5 5' : 'm6 3 5 5-5 5'} strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </button>
+  )
+}
+
 /** The pinned sessions as tabs in the header, plus the "Fixar" action for the open session. */
 export function PinnedSessionTabs({ client, current = null, fallback = null }: PinnedSessionTabsProps) {
   const store = useSessionStore()
@@ -67,6 +87,7 @@ export function PinnedSessionTabs({ client, current = null, fallback = null }: P
   const segments = location.pathname.split('/')
   // The URL changes before the page has loaded the next conversation, so it decides first.
   const activeId = tabs.find((item) => segments.includes(encodeURIComponent(item.id)))?.id ?? current?.id ?? null
+  const { stripRef, scroll, step } = useTabStripScroll(activeId, tabs.map((item) => item.id).join('|'))
   const currentPinned = current ? tabs.some((item) => item.id === current.id) : true
   const currentRef = current ? { ...current, title: displayTitle(current, store) } : null
 
@@ -130,7 +151,9 @@ export function PinnedSessionTabs({ client, current = null, fallback = null }: P
     {/* The title keeps its place in the top bar; the tabs get a full-width row below it (see sessions.css). */}
     <span className="session-tabs__title">{fallback}</span>
     <div className="session-bar" data-testid="session-tabs">
+      {scroll.overflowing && <TabArrow direction={-1} enabled={scroll.canLeft} onStep={step} />}
       <div
+        ref={stripRef}
         className={`session-tabs${dropTarget ? ' is-drop-target' : ''}`}
         role="tablist"
         aria-label="Sessões fixadas"
@@ -206,6 +229,7 @@ export function PinnedSessionTabs({ client, current = null, fallback = null }: P
           )
         })}
       </div>
+      {scroll.overflowing && <TabArrow direction={1} enabled={scroll.canRight} onStep={step} />}
       {currentRef && !currentPinned && (
         <>
           <span className="session-tabs__divider" aria-hidden="true" />

@@ -1019,8 +1019,9 @@ test('Ctrl+R and F5 reload only the visual view via before-input-event without s
     })
     assert.equal(prevented, 2)
     assert.equal(win.loadURLCalls.length, 2)
-    assert.equal(win.loadURLCalls[1], 'http://127.0.0.1:49200')
+    assert.equal(new URL(win.loadURLCalls[1]).href, 'http://127.0.0.1:49200/')
 
+    win.webContents.currentUrl = 'http://127.0.0.1:49200/chats/chat_1?x=1'
     win.webContents.emit('before-input-event', makeEvent(), {
       type: 'keyDown',
       key: 'F5',
@@ -1032,7 +1033,8 @@ test('Ctrl+R and F5 reload only the visual view via before-input-event without s
     })
     assert.equal(prevented, 3)
     assert.equal(win.loadURLCalls.length, 3)
-    assert.equal(win.loadURLCalls[2], 'http://127.0.0.1:49200')
+    // A conversation is open: the reload stays in it instead of going back to the start page.
+    assert.equal(win.loadURLCalls[2], 'http://127.0.0.1:49200/chats/chat_1?x=1')
 
     // Ignored inputs: keyUp, auto-repeat, plain r, Alt+R, Alt+F5, Ctrl+T
     const ignoredInputs = [
@@ -1049,6 +1051,13 @@ test('Ctrl+R and F5 reload only the visual view via before-input-event without s
     }
     assert.equal(prevented, 3)
     assert.equal(win.loadURLCalls.length, 3)
+
+    // A page that is not the app (an error page, for example) falls back to the start page.
+    win.webContents.currentUrl = 'chrome-error://chromewebdata/'
+    win.webContents.emit('before-input-event', makeEvent(), {
+      type: 'keyDown', key: 'F5', control: false, shift: false, alt: false, meta: false, isAutoRepeat: false,
+    })
+    assert.equal(win.loadURLCalls[3], 'http://127.0.0.1:49200')
     assert.equal(ctx.getQuitCount(), 0)
   })
 })
