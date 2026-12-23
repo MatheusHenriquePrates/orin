@@ -14,10 +14,12 @@ function ThemeHarness() {
     resolvedTheme,
     accent,
     ambient,
+    reduceMotion,
     glassIntensity,
     setMode,
     setAccent,
     setAmbient,
+    setReduceMotion,
     setGlassIntensity,
     cycleMode,
   } = useTheme()
@@ -27,6 +29,7 @@ function ThemeHarness() {
       <span data-testid="resolved">{resolvedTheme}</span>
       <span data-testid="accent">{accent}</span>
       <span data-testid="ambient">{ambient}</span>
+      <span data-testid="reduce-motion">{String(reduceMotion)}</span>
       <span data-testid="glass-intensity">{glassIntensity}</span>
       <button type="button" onClick={() => setMode('light')}>Light</button>
       <button type="button" onClick={() => setMode('carbon')}>Carbon</button>
@@ -38,7 +41,9 @@ function ThemeHarness() {
       <button type="button" onClick={() => setAccent('amber')}>Amber</button>
       <button type="button" onClick={() => setAccent('rose')}>Rose</button>
       <button type="button" onClick={() => setAccent('mono')}>Mono</button>
+      <button type="button" onClick={() => setAmbient('on')}>Ambient On</button>
       <button type="button" onClick={() => setAmbient('off')}>Ambient Off</button>
+      <button type="button" onClick={() => setReduceMotion(false)}>ReduceMotion Off</button>
       <button type="button" onClick={() => setGlassIntensity('subtle')}>Glass Subtle</button>
       <button type="button" onClick={() => setGlassIntensity('standard')}>Glass Standard</button>
       <button type="button" onClick={() => setGlassIntensity('vivid')}>Glass Vivid</button>
@@ -65,12 +70,13 @@ describe('ThemeContext & initThemeDom', () => {
     vi.restoreAllMocks()
   })
 
-  it('applies default dark/violet/on attributes to documentElement and persists changes across all modes, accents, and ambient', async () => {
+  it('applies default dark/violet/off/reduceMotion attributes to documentElement and persists changes across all modes, accents, and ambient', async () => {
     const user = userEvent.setup()
     initThemeDom()
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
     expect(document.documentElement.getAttribute('data-accent')).toBe('violet')
-    expect(document.documentElement.getAttribute('data-ambient')).toBe('on')
+    expect(document.documentElement.getAttribute('data-ambient')).toBe('off')
+    expect(document.documentElement.getAttribute('data-reduce-motion')).toBe('true')
     expect(document.documentElement.getAttribute('data-desktop')).toBe('false')
 
     render(
@@ -107,9 +113,17 @@ describe('ThemeContext & initThemeDom', () => {
       expect(window.localStorage.getItem('orin.theme.accent')).toBe(accentVal)
     }
 
+    await user.click(screen.getByRole('button', { name: 'Ambient On' }))
+    expect(document.documentElement.getAttribute('data-ambient')).toBe('on')
+    expect(window.localStorage.getItem('orin.theme.ambient')).toBe('on')
+
     await user.click(screen.getByRole('button', { name: 'Ambient Off' }))
     expect(document.documentElement.getAttribute('data-ambient')).toBe('off')
     expect(window.localStorage.getItem('orin.theme.ambient')).toBe('off')
+
+    await user.click(screen.getByRole('button', { name: 'ReduceMotion Off' }))
+    expect(document.documentElement.getAttribute('data-reduce-motion')).toBe('false')
+    expect(window.localStorage.getItem('orin.theme.reduceMotion')).toBe('false')
   })
 
   it('sets data-desktop synchronously via initThemeDom when window.orinDesktop is present and preserves pre-set data-desktop', () => {
@@ -170,7 +184,8 @@ describe('ThemeContext & initThemeDom', () => {
 
     expect(screen.getByTestId('mode')).toHaveTextContent('dark')
     expect(screen.getByTestId('accent')).toHaveTextContent('violet')
-    expect(screen.getByTestId('ambient')).toHaveTextContent('on')
+    expect(screen.getByTestId('ambient')).toHaveTextContent('off')
+    expect(screen.getByTestId('reduce-motion')).toHaveTextContent('true')
 
     await user.click(screen.getByRole('button', { name: 'Cycle' }))
     expect(screen.getByTestId('mode')).toHaveTextContent('light')
@@ -268,7 +283,8 @@ describe('ThemeContext & initThemeDom', () => {
     expect(screen.getByTestId('mode')).toHaveTextContent('dark')
     expect(screen.getByTestId('resolved')).toHaveTextContent('dark')
     expect(screen.getByTestId('accent')).toHaveTextContent('violet')
-    expect(screen.getByTestId('ambient')).toHaveTextContent('on')
+    expect(screen.getByTestId('ambient')).toHaveTextContent('off')
+    expect(screen.getByTestId('reduce-motion')).toHaveTextContent('true')
     expect(screen.getByTestId('glass-intensity')).toHaveTextContent('standard')
   })
 
@@ -470,8 +486,8 @@ describe('ThemeContext & initThemeDom', () => {
           <span data-testid="eb">{String(showEffortBoost)}</span>
           <button type="button" onClick={() => setChatWidth('wide')}>Wide</button>
           <button type="button" onClick={() => setChatFontSize('large')}>LargeFont</button>
-          <button type="button" onClick={() => setChatToolContrast('enhanced')}>EnhancedContrast</button>
-          <button type="button" onClick={() => setUserMessageStyle('bar')}>Bar</button>
+          <button type="button" onClick={() => setChatToolContrast('standard')}>StandardContrast</button>
+          <button type="button" onClick={() => setUserMessageStyle('bubble')}>Bubble</button>
           <button type="button" onClick={() => setTodoBarPlacement('composer')}>ComposerTodo</button>
           <button type="button" onClick={() => setShowEffortBoost(true)}>BoostOn</button>
         </div>
@@ -484,13 +500,15 @@ describe('ThemeContext & initThemeDom', () => {
       </ThemeProvider>,
     )
 
-    // Classic look by default: compact column, 15px text, plain tool rows, bubble user messages
-    expect(document.documentElement.getAttribute('data-chat-width')).toBe('compact')
-    expect(screen.getByTestId('cw')).toHaveTextContent('compact')
-    expect(document.documentElement.getAttribute('data-chat-font')).toBe('default')
-    expect(document.documentElement.getAttribute('data-chat-contrast')).toBe('standard')
-    expect(document.documentElement.getAttribute('data-user-message-style')).toBe('bubble')
+    // Comfort defaults: full width, comfort font, enhanced contrast, bar user strip, agent-map todo bar
+    expect(document.documentElement.getAttribute('data-chat-width')).toBe('full')
+    expect(screen.getByTestId('cw')).toHaveTextContent('full')
+    expect(document.documentElement.getAttribute('data-chat-font')).toBe('comfort')
+    expect(document.documentElement.getAttribute('data-chat-contrast')).toBe('enhanced')
+    expect(document.documentElement.getAttribute('data-user-message-style')).toBe('bar')
     expect(document.documentElement.getAttribute('data-todo-bar-placement')).toBe('agent-map')
+    expect(document.documentElement.getAttribute('data-reduce-motion')).toBe('true')
+    expect(document.documentElement.getAttribute('data-ambient')).toBe('off')
     expect(screen.getByTestId('eb')).toHaveTextContent('false')
 
     await user.click(screen.getByRole('button', { name: 'Wide' }))
@@ -508,15 +526,42 @@ describe('ThemeContext & initThemeDom', () => {
     expect(document.documentElement.getAttribute('data-chat-width')).toBe('compact')
 
     await user.click(screen.getByRole('button', { name: 'LargeFont' }))
-    await user.click(screen.getByRole('button', { name: 'EnhancedContrast' }))
-    await user.click(screen.getByRole('button', { name: 'Bar' }))
+    await user.click(screen.getByRole('button', { name: 'StandardContrast' }))
+    await user.click(screen.getByRole('button', { name: 'Bubble' }))
     await user.click(screen.getByRole('button', { name: 'ComposerTodo' }))
     await user.click(screen.getByRole('button', { name: 'BoostOn' }))
 
     expect(document.documentElement.getAttribute('data-chat-font')).toBe('large')
-    expect(document.documentElement.getAttribute('data-chat-contrast')).toBe('enhanced')
-    expect(document.documentElement.getAttribute('data-user-message-style')).toBe('bar')
+    expect(document.documentElement.getAttribute('data-chat-contrast')).toBe('standard')
+    expect(document.documentElement.getAttribute('data-user-message-style')).toBe('bubble')
     expect(document.documentElement.getAttribute('data-todo-bar-placement')).toBe('composer')
     expect(screen.getByTestId('eb')).toHaveTextContent('true')
+  })
+
+  it('preserves explicit values already saved in localStorage instead of overwriting with defaults', () => {
+    window.localStorage.setItem('orin.theme.chatWidth', 'compact')
+    window.localStorage.setItem('orin.theme.chatFontSize', 'default')
+    window.localStorage.setItem('orin.theme.chatToolContrast', 'standard')
+    window.localStorage.setItem('orin.theme.userMessageStyle', 'bubble')
+    window.localStorage.setItem('orin.theme.todoBarPlacement', 'composer')
+    window.localStorage.setItem('orin.theme.reduceMotion', 'false')
+    window.localStorage.setItem('orin.theme.ambient', 'on')
+
+    initThemeDom()
+    expect(document.documentElement.getAttribute('data-chat-width')).toBe('compact')
+    expect(document.documentElement.getAttribute('data-chat-font')).toBe('default')
+    expect(document.documentElement.getAttribute('data-chat-contrast')).toBe('standard')
+    expect(document.documentElement.getAttribute('data-user-message-style')).toBe('bubble')
+    expect(document.documentElement.getAttribute('data-todo-bar-placement')).toBe('composer')
+    expect(document.documentElement.getAttribute('data-reduce-motion')).toBe('false')
+    expect(document.documentElement.getAttribute('data-ambient')).toBe('on')
+
+    render(
+      <ThemeProvider>
+        <ThemeHarness />
+      </ThemeProvider>,
+    )
+    expect(screen.getByTestId('ambient')).toHaveTextContent('on')
+    expect(screen.getByTestId('reduce-motion')).toHaveTextContent('false')
   })
 })

@@ -50,11 +50,20 @@
   background: var(--orin-warn-bg);
 }
 
-.chat-live-status.is-waiting {
-  border-color: var(--orin-accent-border);
+.chat-live-status.is-waiting-background {
+  border-color: var(--orin-border-strong);
   background: linear-gradient(
     90deg,
-    var(--orin-accent-bg) 0%,
+    var(--orin-info-bg) 0%,
+    var(--orin-surface-2) 42%
+  );
+}
+
+.chat-live-status.is-waiting {
+  border-color: var(--orin-success-border);
+  background: linear-gradient(
+    90deg,
+    var(--orin-success-bg) 0%,
     var(--orin-surface-2) 42%
   );
 }
@@ -110,9 +119,16 @@ body.reduce-motion .chat-live-status.is-running .chat-live-status__dot {
   background: var(--orin-warn);
 }
 
+.chat-live-status.is-waiting-background .chat-live-status__dot {
+  background: var(--orin-info);
+  box-shadow: 0 0 0 3px var(--orin-info-bg);
+  animation: none;
+}
+
 .chat-live-status.is-waiting .chat-live-status__dot {
-  background: var(--orin-accent);
-  box-shadow: 0 0 0 3px var(--orin-accent-bg);
+  background: var(--orin-success);
+  box-shadow: 0 0 0 3px var(--orin-success-bg);
+  animation: none;
 }
 
 .chat-live-status.is-error .chat-live-status__dot {
@@ -136,8 +152,12 @@ body.reduce-motion .chat-live-status.is-running .chat-live-status__dot {
   color: var(--orin-warn);
 }
 
+.chat-live-status.is-waiting-background .chat-live-status__title {
+  color: var(--orin-info);
+}
+
 .chat-live-status.is-waiting .chat-live-status__title {
-  color: var(--orin-accent);
+  color: var(--orin-success);
 }
 
 .chat-live-status.is-error .chat-live-status__title {

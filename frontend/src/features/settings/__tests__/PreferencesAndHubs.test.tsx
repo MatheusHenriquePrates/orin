@@ -214,7 +214,10 @@ describe('PreferencesModal & Sidebar Hubs', () => {
     await user.click(screen.getByTestId('theme-glass-vivid'))
     expect(document.documentElement.getAttribute('data-glass')).toBe('vivid')
 
-    // Toggle ambient off
+    // Toggle ambient on then back off (default is off)
+    expect(document.documentElement.getAttribute('data-ambient')).toBe('off')
+    await user.click(screen.getByTestId('theme-ambient-toggle'))
+    expect(document.documentElement.getAttribute('data-ambient')).toBe('on')
     await user.click(screen.getByTestId('theme-ambient-toggle'))
     expect(document.documentElement.getAttribute('data-ambient')).toBe('off')
 

@@ -197,23 +197,32 @@ describe('PulseAvatar unified system (WS3.3)', () => {
   })
 
   it('respects reducedMotion prop and pauses animations in CSS guards', () => {
-    const { rerender } = render(
-      <I18nProvider initialLocale="en">
-        <PulseAvatar state="orchestrating" reducedMotion={false} />
-      </I18nProvider>,
-    )
-    const activeEl = screen.getByTestId('pulse-avatar')
-    expect(activeEl).toHaveAttribute('data-pulse-reduced-motion', 'false')
-    expect(activeEl).toHaveClass('pulse-avatar--animated')
+    window.localStorage.setItem('orin.theme.reduceMotion', 'false')
+    try {
+      const { rerender } = render(
+        <ThemeProvider>
+          <I18nProvider initialLocale="en">
+            <PulseAvatar state="orchestrating" reducedMotion={false} />
+          </I18nProvider>
+        </ThemeProvider>,
+      )
+      const activeEl = screen.getByTestId('pulse-avatar')
+      expect(activeEl).toHaveAttribute('data-pulse-reduced-motion', 'false')
+      expect(activeEl).toHaveClass('pulse-avatar--animated')
 
-    rerender(
-      <I18nProvider initialLocale="en">
-        <PulseAvatar state="orchestrating" reducedMotion />
-      </I18nProvider>,
-    )
-    const staticEl = screen.getByTestId('pulse-avatar')
-    expect(staticEl).toHaveAttribute('data-pulse-reduced-motion', 'true')
-    expect(staticEl).toHaveClass('pulse-avatar--static')
+      rerender(
+        <ThemeProvider>
+          <I18nProvider initialLocale="en">
+            <PulseAvatar state="orchestrating" reducedMotion />
+          </I18nProvider>
+        </ThemeProvider>,
+      )
+      const staticEl = screen.getByTestId('pulse-avatar')
+      expect(staticEl).toHaveAttribute('data-pulse-reduced-motion', 'true')
+      expect(staticEl).toHaveClass('pulse-avatar--static')
+    } finally {
+      window.localStorage.removeItem('orin.theme.reduceMotion')
+    }
 
     expect(pulseAvatarCss).toContain('html[data-reduce-motion="true"]')
     expect(pulseAvatarCss).toContain('body.reduce-motion')

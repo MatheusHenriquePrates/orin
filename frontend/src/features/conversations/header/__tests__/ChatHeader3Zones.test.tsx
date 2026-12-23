@@ -446,33 +446,33 @@ describe('ChatHeader 3-Zone Liquid Glass redesign', () => {
     expect(devCodeBtn).toHaveTextContent('Orin Code')
   })
 
-  it('switches chat layout (compact default / stretched) and chat style (classic default / cards) from the overflow menu', async () => {
+  it('switches chat layout (stretched default / compact) and chat style (cards default / classic) from the overflow menu', async () => {
     const user = userEvent.setup()
     renderThreeZoneHeader({ mode: 'chat' })
     const root = document.documentElement
-    expect(root.getAttribute('data-chat-width')).toBe('compact')
-    expect(root.getAttribute('data-chat-contrast')).toBe('standard')
-    expect(root.getAttribute('data-user-message-style')).toBe('bubble')
-
-    await user.click(screen.getByTestId('chat-header-more-button'))
-    expect(screen.getByTestId('chat-layout-compact')).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByTestId('chat-style-classic')).toHaveAttribute('aria-pressed', 'true')
-
-    await user.click(screen.getByTestId('chat-layout-stretched'))
     expect(root.getAttribute('data-chat-width')).toBe('full')
-    expect(window.localStorage.getItem('orin.theme.chatWidth')).toBe('full')
-    expect(screen.getByTestId('chat-layout-stretched')).toHaveAttribute('aria-pressed', 'true')
-
-    await user.click(screen.getByTestId('chat-style-cards'))
     expect(root.getAttribute('data-chat-contrast')).toBe('enhanced')
     expect(root.getAttribute('data-user-message-style')).toBe('bar')
+
+    await user.click(screen.getByTestId('chat-header-more-button'))
+    expect(screen.getByTestId('chat-layout-stretched')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId('chat-style-cards')).toHaveAttribute('aria-pressed', 'true')
 
     await user.click(screen.getByTestId('chat-layout-compact'))
-    await user.click(screen.getByTestId('chat-style-classic'))
     expect(root.getAttribute('data-chat-width')).toBe('compact')
+    expect(window.localStorage.getItem('orin.theme.chatWidth')).toBe('compact')
+    expect(screen.getByTestId('chat-layout-compact')).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(screen.getByTestId('chat-style-classic'))
     expect(root.getAttribute('data-chat-contrast')).toBe('standard')
     expect(root.getAttribute('data-user-message-style')).toBe('bubble')
+    expect(screen.getByTestId('chat-style-classic')).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(screen.getByTestId('chat-layout-stretched'))
+    await user.click(screen.getByTestId('chat-style-cards'))
+    expect(root.getAttribute('data-chat-width')).toBe('full')
+    expect(root.getAttribute('data-chat-contrast')).toBe('enhanced')
+    expect(root.getAttribute('data-user-message-style')).toBe('bar')
   })
 
   it('hides the layout switch in the Pulse chat, which always keeps a centered column', async () => {

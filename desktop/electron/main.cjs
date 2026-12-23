@@ -236,6 +236,7 @@ app.whenReady().then(async () => {
   })
   protectNavigation(mainWindow)
   attachRecoveryHandlers(mainWindow)
+  attachVisualReloadShortcuts(mainWindow)
   const mainWindowSenderId = mainWindow.webContents && typeof mainWindow.webContents.id === 'number'
     ? mainWindow.webContents.id
     : 'main-window'
@@ -490,6 +491,29 @@ function reloadAppView() {
       console.error('[orin-desktop] reloadAppView splash loadFile failed:', err)
     })
   }
+}
+
+function isVisualReloadShortcut(input) {
+  if (!input || input.type !== 'keyDown' || input.isAutoRepeat) return false
+  const key = typeof input.key === 'string' ? input.key.toLowerCase() : ''
+  if (key === 'f5') {
+    return !input.alt && !input.meta
+  }
+  if (key === 'r') {
+    return Boolean((input.control || input.meta) && !input.alt)
+  }
+  return false
+}
+
+function attachVisualReloadShortcuts(window) {
+  if (!window || !window.webContents || typeof window.webContents.on !== 'function') return
+  window.webContents.on('before-input-event', (event, input) => {
+    if (!isVisualReloadShortcut(input)) return
+    if (event && typeof event.preventDefault === 'function') {
+      event.preventDefault()
+    }
+    reloadAppView()
+  })
 }
 
 function clearUnresponsiveTimer() {

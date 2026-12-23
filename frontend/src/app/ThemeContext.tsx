@@ -30,14 +30,14 @@ const VALID_AMBIENTS: readonly ThemeAmbient[] = ['on', 'off']
 const VALID_REDUCE_MOTION = ['true', 'false'] as const
 export const VALID_GLASS_INTENSITIES = ['subtle', 'standard', 'vivid'] as const
 export const VALID_CHAT_WIDTHS: readonly ChatWidth[] = ['compact', 'wide', 'full']
-/** The centered 760px column is the default; `full` (stretched) is opt-in. */
-export const DEFAULT_CHAT_WIDTH: ChatWidth = 'compact'
+export const DEFAULT_CHAT_WIDTH: ChatWidth = 'full'
 export const VALID_CHAT_FONT_SIZES: readonly ChatFontSize[] = ['default', 'comfort', 'large']
-// Defaults keep the classic chat look (15px text, plain tool rows, bubble user messages);
-// the comfort styles from 1.4.5 (cards, full-width user strip, larger text) are opt-in.
-export const DEFAULT_CHAT_FONT_SIZE: ChatFontSize = 'default'
-export const DEFAULT_CHAT_TOOL_CONTRAST: ChatToolContrast = 'standard'
-export const DEFAULT_USER_MESSAGE_STYLE: UserMessageStyle = 'bubble'
+export const DEFAULT_CHAT_FONT_SIZE: ChatFontSize = 'comfort'
+export const DEFAULT_CHAT_TOOL_CONTRAST: ChatToolContrast = 'enhanced'
+export const DEFAULT_USER_MESSAGE_STYLE: UserMessageStyle = 'bar'
+export const DEFAULT_TODO_BAR_PLACEMENT: TodoBarPlacement = 'agent-map'
+export const DEFAULT_AMBIENT: ThemeAmbient = 'off'
+export const DEFAULT_REDUCE_MOTION = true
 export const VALID_CHAT_TOOL_CONTRASTS: readonly ChatToolContrast[] = ['standard', 'enhanced']
 export const VALID_USER_MESSAGE_STYLES: readonly UserMessageStyle[] = ['bubble', 'bar']
 export const VALID_TODO_BAR_PLACEMENTS: readonly TodoBarPlacement[] = ['agent-map', 'composer']
@@ -91,7 +91,7 @@ export function applyChatComfortAttributes(attrs?: ChatComfortAttributes): void 
   const chatFontSize = attrs?.chatFontSize ?? readValid(CHAT_FONT_KEY, VALID_CHAT_FONT_SIZES, DEFAULT_CHAT_FONT_SIZE)
   const chatToolContrast = attrs?.chatToolContrast ?? readValid(CHAT_CONTRAST_KEY, VALID_CHAT_TOOL_CONTRASTS, DEFAULT_CHAT_TOOL_CONTRAST)
   const userMessageStyle = attrs?.userMessageStyle ?? readValid(USER_MESSAGE_STYLE_KEY, VALID_USER_MESSAGE_STYLES, DEFAULT_USER_MESSAGE_STYLE)
-  const todoBarPlacement = attrs?.todoBarPlacement ?? readValid(TODO_BAR_PLACEMENT_KEY, VALID_TODO_BAR_PLACEMENTS, 'agent-map')
+  const todoBarPlacement = attrs?.todoBarPlacement ?? readValid(TODO_BAR_PLACEMENT_KEY, VALID_TODO_BAR_PLACEMENTS, DEFAULT_TODO_BAR_PLACEMENT)
 
   root.setAttribute('data-chat-width', chatWidth)
   root.setAttribute('data-chat-font', chatFontSize)
@@ -104,7 +104,7 @@ export function applyThemeAttributes(
   mode: ThemeMode,
   accent: ThemeAccent,
   ambient: ThemeAmbient,
-  reduceMotion: boolean = readValid(REDUCE_MOTION_KEY, VALID_REDUCE_MOTION, 'false') === 'true',
+  reduceMotion: boolean = readValid(REDUCE_MOTION_KEY, VALID_REDUCE_MOTION, DEFAULT_REDUCE_MOTION ? 'true' : 'false') === 'true',
   glassIntensity: ThemeGlassIntensity = readValid(GLASS_KEY, VALID_GLASS_INTENSITIES, 'standard'),
 ): ResolvedTheme {
   const resolved = resolveThemeMode(mode)
@@ -138,8 +138,8 @@ export function initThemeDom(): void {
   if (typeof window === 'undefined') return
   const mode = readValid(MODE_KEY, VALID_MODES, 'dark')
   const accent = readValid(ACCENT_KEY, VALID_ACCENTS, 'violet')
-  const ambient = readValid(AMBIENT_KEY, VALID_AMBIENTS, 'on')
-  const reduceMotion = readValid(REDUCE_MOTION_KEY, VALID_REDUCE_MOTION, 'false') === 'true'
+  const ambient = readValid(AMBIENT_KEY, VALID_AMBIENTS, DEFAULT_AMBIENT)
+  const reduceMotion = readValid(REDUCE_MOTION_KEY, VALID_REDUCE_MOTION, DEFAULT_REDUCE_MOTION ? 'true' : 'false') === 'true'
   const glassIntensity = readValid(GLASS_KEY, VALID_GLASS_INTENSITIES, 'standard')
   applyThemeAttributes(mode, accent, ambient, reduceMotion, glassIntensity)
 }
@@ -177,9 +177,9 @@ const ThemeContext = createContext<ThemeContextValue | null>(null)
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [mode, setModeState] = useState<ThemeMode>(() => readValid(MODE_KEY, VALID_MODES, 'dark'))
   const [accent, setAccentState] = useState<ThemeAccent>(() => readValid(ACCENT_KEY, VALID_ACCENTS, 'violet'))
-  const [ambient, setAmbientState] = useState<ThemeAmbient>(() => readValid(AMBIENT_KEY, VALID_AMBIENTS, 'on'))
+  const [ambient, setAmbientState] = useState<ThemeAmbient>(() => readValid(AMBIENT_KEY, VALID_AMBIENTS, DEFAULT_AMBIENT))
   const [reduceMotion, setReduceMotionState] = useState<boolean>(
-    () => readValid(REDUCE_MOTION_KEY, VALID_REDUCE_MOTION, 'false') === 'true',
+    () => readValid(REDUCE_MOTION_KEY, VALID_REDUCE_MOTION, DEFAULT_REDUCE_MOTION ? 'true' : 'false') === 'true',
   )
   const [glassIntensity, setGlassIntensityState] = useState<ThemeGlassIntensity>(
     () => readValid(GLASS_KEY, VALID_GLASS_INTENSITIES, 'standard'),
@@ -197,7 +197,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     () => readValid(USER_MESSAGE_STYLE_KEY, VALID_USER_MESSAGE_STYLES, DEFAULT_USER_MESSAGE_STYLE),
   )
   const [todoBarPlacement, setTodoBarPlacementState] = useState<TodoBarPlacement>(
-    () => readValid(TODO_BAR_PLACEMENT_KEY, VALID_TODO_BAR_PLACEMENTS, 'agent-map'),
+    () => readValid(TODO_BAR_PLACEMENT_KEY, VALID_TODO_BAR_PLACEMENTS, DEFAULT_TODO_BAR_PLACEMENT),
   )
   const [showEffortBoost, setShowEffortBoostState] = useState<boolean>(
     () => readValid(SHOW_EFFORT_BOOST_KEY, VALID_BOOL_STR, 'false') === 'true',
@@ -332,7 +332,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const setAmbient = useCallback(
     (next: ThemeAmbient) => {
-      const validNext = VALID_AMBIENTS.includes(next) ? next : 'on'
+      const validNext = VALID_AMBIENTS.includes(next) ? next : DEFAULT_AMBIENT
       setAmbientState(validNext)
       writeStorage(AMBIENT_KEY, validNext)
       applyThemeAttributes(mode, accent, validNext, reduceMotion, glassIntensity)
@@ -389,7 +389,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const setTodoBarPlacement = useCallback((next: TodoBarPlacement) => {
-    const validNext = VALID_TODO_BAR_PLACEMENTS.includes(next) ? next : 'agent-map'
+    const validNext = VALID_TODO_BAR_PLACEMENTS.includes(next) ? next : DEFAULT_TODO_BAR_PLACEMENT
     setTodoBarPlacementState(validNext)
     writeStorage(TODO_BAR_PLACEMENT_KEY, validNext)
     applyChatComfortAttributes({ todoBarPlacement: validNext })
@@ -494,14 +494,14 @@ export function useTheme(): ThemeContextValue {
       mode: 'dark',
       resolvedTheme: 'dark',
       accent: 'violet',
-      ambient: 'on',
-      reduceMotion: false,
+      ambient: DEFAULT_AMBIENT,
+      reduceMotion: DEFAULT_REDUCE_MOTION,
       glassIntensity: 'standard',
       chatWidth: DEFAULT_CHAT_WIDTH,
       chatFontSize: DEFAULT_CHAT_FONT_SIZE,
       chatToolContrast: DEFAULT_CHAT_TOOL_CONTRAST,
       userMessageStyle: DEFAULT_USER_MESSAGE_STYLE,
-      todoBarPlacement: 'agent-map',
+      todoBarPlacement: DEFAULT_TODO_BAR_PLACEMENT,
       showEffortBoost: false,
       setMode: () => {},
       setAccent: () => {},

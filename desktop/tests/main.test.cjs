@@ -980,3 +980,75 @@ test('main.cjs isolates configureWindowsGpuSwitches errors from autoplay-policy 
     }
   }
 })
+
+test('Ctrl+R and F5 reload only the visual view via before-input-event without stopping the app', async () => {
+  await runMainScenario(async (ctx) => {
+    await ctx.boot()
+    const win = ctx.getWindow()
+
+    // While still on splash (no appUrl), F5 reloads splash.html via reloadAppView
+    const initialSplashLoads = win.loadFileCalls.length
+    let prevented = 0
+    const makeEvent = () => ({ preventDefault: () => { prevented += 1 } })
+
+    win.webContents.emit('before-input-event', makeEvent(), {
+      type: 'keyDown',
+      key: 'F5',
+      control: false,
+      shift: false,
+      alt: false,
+      meta: false,
+      isAutoRepeat: false,
+    })
+    assert.equal(prevented, 1)
+    assert.equal(win.loadFileCalls.length, initialSplashLoads + 1)
+
+    // After app URL is loaded, Ctrl+R and F5 reload appUrl via reloadAppView
+    const loadApp = ctx.ipcHandlers.get('desktop:load-app')
+    await loadApp({ senderFrame: { url: SPLASH_URL } }, 'http://127.0.0.1:49200')
+    assert.deepEqual(win.loadURLCalls, ['http://127.0.0.1:49200'])
+
+    win.webContents.emit('before-input-event', makeEvent(), {
+      type: 'keyDown',
+      key: 'r',
+      control: true,
+      shift: false,
+      alt: false,
+      meta: false,
+      isAutoRepeat: false,
+    })
+    assert.equal(prevented, 2)
+    assert.equal(win.loadURLCalls.length, 2)
+    assert.equal(win.loadURLCalls[1], 'http://127.0.0.1:49200')
+
+    win.webContents.emit('before-input-event', makeEvent(), {
+      type: 'keyDown',
+      key: 'F5',
+      control: false,
+      shift: false,
+      alt: false,
+      meta: false,
+      isAutoRepeat: false,
+    })
+    assert.equal(prevented, 3)
+    assert.equal(win.loadURLCalls.length, 3)
+    assert.equal(win.loadURLCalls[2], 'http://127.0.0.1:49200')
+
+    // Ignored inputs: keyUp, auto-repeat, plain r, Alt+R, Alt+F5, Ctrl+T
+    const ignoredInputs = [
+      { type: 'keyUp', key: 'r', control: true, shift: false, alt: false, meta: false, isAutoRepeat: false },
+      { type: 'keyDown', key: 'r', control: true, shift: false, alt: false, meta: false, isAutoRepeat: true },
+      { type: 'keyDown', key: 'F5', control: false, shift: false, alt: false, meta: false, isAutoRepeat: true },
+      { type: 'keyDown', key: 'r', control: false, shift: false, alt: false, meta: false, isAutoRepeat: false },
+      { type: 'keyDown', key: 'r', control: true, shift: false, alt: true, meta: false, isAutoRepeat: false },
+      { type: 'keyDown', key: 'F5', control: false, shift: false, alt: true, meta: false, isAutoRepeat: false },
+      { type: 'keyDown', key: 't', control: true, shift: false, alt: false, meta: false, isAutoRepeat: false },
+    ]
+    for (const input of ignoredInputs) {
+      win.webContents.emit('before-input-event', makeEvent(), input)
+    }
+    assert.equal(prevented, 3)
+    assert.equal(win.loadURLCalls.length, 3)
+    assert.equal(ctx.getQuitCount(), 0)
+  })
+})
