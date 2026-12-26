@@ -36,7 +36,7 @@ def person(tmp_path: Path) -> Path:
 
 
 def test_agy_sees_the_login_but_no_global_servers(person: Path) -> None:
-    env = build_isolated_antigravity_env({"USERPROFILE": str(person), "PATH": "x"})
+    env = build_isolated_antigravity_env({"USERPROFILE": str(person), "PATH": "x", "ORIN_AGY_QUIET_PROFILE": "1"})
 
     profile = Path(env["USERPROFILE"])
     assert profile != person
@@ -54,8 +54,8 @@ def test_agy_sees_the_login_but_no_global_servers(person: Path) -> None:
 
 
 def test_building_the_environment_twice_changes_nothing(person: Path) -> None:
-    env = build_isolated_antigravity_env({"USERPROFILE": str(person), "PATH": "x"})
-    assert build_isolated_antigravity_env(env)["USERPROFILE"] == env["USERPROFILE"]
+    env = build_isolated_antigravity_env({"USERPROFILE": str(person), "PATH": "x", "ORIN_AGY_QUIET_PROFILE": "1"})
+    assert build_isolated_antigravity_env({**env, "ORIN_AGY_QUIET_PROFILE": "1"})["USERPROFILE"] == env["USERPROFILE"]
 
 
 def test_servers_written_later_into_the_profile_do_not_stay(person: Path, tmp_path: Path) -> None:
@@ -91,3 +91,9 @@ def test_removing_the_profile_keeps_the_persons_state(person: Path, tmp_path: Pa
 def test_without_agy_state_the_environment_is_left_alone(tmp_path: Path) -> None:
     env = build_isolated_antigravity_env({"USERPROFILE": str(tmp_path / "vazio"), "PATH": "x"})
     assert env["USERPROFILE"] == str(tmp_path / "vazio")
+
+
+def test_the_persons_own_profile_is_used_by_default(person: Path) -> None:
+    """The signed-in marker lives beside the shared folder: a separate profile made `agy` ask for a new login."""
+    env = build_isolated_antigravity_env({"USERPROFILE": str(person), "PATH": "x"})
+    assert env["USERPROFILE"] == str(person)

@@ -242,6 +242,15 @@ def _write_if_changed(path: Path, data: bytes) -> None:
     _write_owner_only_bytes(path, data)
 
 
+def _quiet_profile_enabled(source: Mapping[str, str]) -> bool:
+    """Off by default: `agy` keeps its signed-in marker in `%USERPROFILE%\\.gemini`, outside the shared folder.
+
+    With the separate profile `agy` 1.6.x reported "not logged into Antigravity" and opened the browser sign-in page
+    during a plain quota check, although the person was signed in.
+    """
+    return str(source.get("ORIN_AGY_QUIET_PROFILE") or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def quiet_antigravity_profile(
     user_profile: str | Path,
     profile_dir: Path | None = None,
@@ -327,7 +336,7 @@ def build_isolated_antigravity_env(
             isolated["XDG_CONFIG_HOME"] = str(Path(profile_str) / ".config")
             isolated["XDG_DATA_HOME"] = str(Path(profile_str) / ".local" / "share")
             isolated["XDG_CACHE_HOME"] = str(Path(profile_str) / ".cache")
-        elif os.name == "nt" and isolated.get("USERPROFILE"):
+        elif os.name == "nt" and isolated.get("USERPROFILE") and _quiet_profile_enabled(source):
             quiet_profile = quiet_antigravity_profile(isolated["USERPROFILE"])
             if quiet_profile is not None:
                 isolated["USERPROFILE"] = str(quiet_profile)
