@@ -535,9 +535,11 @@ export function WorkspaceNavigation({
                 data-testid="sidebar-active-sessions-badge"
                 data-active-count={activeSessionCount}
                 aria-label={t('common.nav.activeSessions', { count: activeSessionCount })}
+                title={t('common.nav.activeSessions', { count: activeSessionCount })}
               >
                 <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--orin-success)] animate-pulse" aria-hidden="true" />
-                <span className="project-navigation__rail-hide">
+                <span className="project-navigation__rail-hide" aria-hidden="true">{activeSessionCount}</span>
+                <span className="visually-hidden">
                   {t('common.nav.activeSessions', { count: activeSessionCount })}
                 </span>
               </span>
@@ -1077,7 +1079,7 @@ export function WorkspaceNavigation({
           aria-modal="true"
           aria-label={t('common.nav.createProject')}
         >
-          <form onSubmit={(event) => { event.preventDefault(); void submitProject() }}>
+          <form className="project-dialog__sheet" onSubmit={(event) => { event.preventDefault(); void submitProject() }}>
             <div className="project-dialog__header">
               <h2>{t('common.nav.createProject')}</h2>
               <p className="project-dialog__subtitle">{t('header.overflow.createProjectTitle')}</p>

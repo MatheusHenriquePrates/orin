@@ -1,0 +1,488 @@
+{
+  "author": "Orin",
+  "description": "Vale ao luar em pixel art, molduras de RPG, balões pixelados e letra de console 16 bits.",
+  "images": {
+    "app-background": {
+      "fit": "cover",
+      "image": "asset:8728c02315e9e64c5c81d80a33b1d0ce5950cb91d04e500cbcca6b0ecb68129b",
+      "opacity": 1,
+      "position": {
+        "x": 50,
+        "y": 60
+      },
+      "repeat": "no-repeat",
+      "veil": {
+        "color": "token:--orin-page-bg",
+        "strength": 0.6
+      }
+    },
+    "chat-background": {
+      "fit": "cover",
+      "image": "asset:8728c02315e9e64c5c81d80a33b1d0ce5950cb91d04e500cbcca6b0ecb68129b",
+      "opacity": 1,
+      "position": {
+        "x": 50,
+        "y": 60
+      },
+      "repeat": "no-repeat",
+      "veil": {
+        "color": "token:--orin-page-bg",
+        "strength": 0.8
+      }
+    },
+    "empty-state": {
+      "image": "asset:30ba61da684fb3666326cecc2c6a34d11eeec37a8bd6bc94bf19111adcd9ad23",
+      "opacity": 1
+    },
+    "home-hero": {
+      "fit": "cover",
+      "image": "asset:10cfb7c651cfd66c546627b8336de61866a0f057fb0ff28a20d2c95150c160bd",
+      "opacity": 1,
+      "position": {
+        "x": 50,
+        "y": 50
+      },
+      "repeat": "no-repeat",
+      "veil": {
+        "color": "token:--orin-page-bg",
+        "strength": 0
+      }
+    },
+    "mascot": {
+      "image": "asset:a410d3acc4a964fc3660b4ab6be032116e152e8df6498b00c761d2bdce47c73b",
+      "opacity": 1
+    },
+    "sticker-bottom-right": {
+      "image": "asset:de5335eb5e77b169a10280f59040068fa529a727265819ec8ace749e86b8f97a",
+      "maxSize": 88,
+      "opacity": 0.8
+    },
+    "sticker-top-right": {
+      "image": "asset:a46d30f633f4e4fbf6f700cf37ed84b260e5e385bd6120cf0fb9b309ef1ca4ce",
+      "maxSize": 104,
+      "opacity": 0.8
+    }
+  },
+  "layout": {
+    "density": "normal",
+    "header": "normal",
+    "sidebar": {
+      "side": "left",
+      "style": "docked"
+    }
+  },
+  "name": "Pixel retrô",
+  "parts": {
+    "badge": {
+      "border": {
+        "color": "token:--orin-text-primary",
+        "style": "solid",
+        "width": 2
+      },
+      "radius": 0
+    },
+    "bubble-assistant": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-text-primary",
+        "style": "solid",
+        "width": 2
+      },
+      "color": "token:--orin-text-primary",
+      "radius": 0
+    },
+    "bubble-user": {
+      "background": "token:--orin-accent",
+      "border": {
+        "color": "token:--orin-text-primary",
+        "style": "solid",
+        "width": 2
+      },
+      "color": "token:--orin-accent-ink",
+      "radius": 0
+    },
+    "button": {
+      "background": "token:--orin-surface-2",
+      "border": {
+        "color": "token:--orin-text-primary",
+        "style": "solid",
+        "width": 2
+      },
+      "color": "token:--orin-text-primary",
+      "frame": {
+        "image": "asset:7757faaaf15f8f7900290f42041b07e96fcfac4519e9d5b2ab0331a9f8b4cefa",
+        "repeat": "round",
+        "slice": [
+          8,
+          8,
+          8,
+          8
+        ],
+        "width": 4
+      },
+      "radius": 0,
+      "shadow": [
+        {
+          "blur": 0,
+          "color": "token:--orin-scrim-strong",
+          "x": 2,
+          "y": 2
+        }
+      ],
+      "states": {
+        "active": {
+          "background": "token:--orin-surface-1",
+          "color": "token:--orin-text-primary",
+          "shadow": [
+            {
+              "blur": 0,
+              "color": "token:--orin-scrim-strong",
+              "x": 0,
+              "y": 0
+            }
+          ]
+        },
+        "hover": {
+          "background": "token:--orin-surface-3",
+          "borderColor": "token:--orin-accent",
+          "color": "token:--orin-text-primary"
+        }
+      }
+    },
+    "button-primary": {
+      "background": "token:--orin-accent",
+      "border": {
+        "color": "token:--orin-text-primary",
+        "style": "solid",
+        "width": 2
+      },
+      "color": "token:--orin-accent-ink",
+      "frame": {
+        "image": "asset:7757faaaf15f8f7900290f42041b07e96fcfac4519e9d5b2ab0331a9f8b4cefa",
+        "repeat": "round",
+        "slice": [
+          8,
+          8,
+          8,
+          8
+        ],
+        "width": 4
+      },
+      "radius": 0,
+      "shadow": [
+        {
+          "blur": 0,
+          "color": "token:--orin-scrim-strong",
+          "x": 3,
+          "y": 3
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": "token:--orin-accent-hover",
+          "color": "token:--orin-accent-ink"
+        }
+      }
+    },
+    "card": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-text-primary",
+        "style": "solid",
+        "width": 2
+      },
+      "color": "token:--orin-text-primary",
+      "frame": {
+        "image": "asset:6b1e52ef973824e11867c66133ac57df8199860ba0c4c6a44338f6147137fb06",
+        "repeat": "round",
+        "slice": [
+          10,
+          10,
+          10,
+          10
+        ],
+        "width": 5
+      },
+      "radius": 0,
+      "shadow": [
+        {
+          "blur": 0,
+          "color": "token:--orin-scrim-strong",
+          "x": 3,
+          "y": 3
+        }
+      ],
+      "states": {
+        "hover": {
+          "borderColor": "token:--orin-accent",
+          "shadow": [
+            {
+              "blur": 0,
+              "color": "token:--orin-accent",
+              "x": 4,
+              "y": 4
+            }
+          ]
+        }
+      }
+    },
+    "chip": {
+      "border": {
+        "color": "token:--orin-text-primary",
+        "style": "solid",
+        "width": 2
+      },
+      "radius": 0
+    },
+    "code-block": {
+      "background": "token:--orin-surface-2",
+      "border": {
+        "color": "token:--orin-text-primary",
+        "style": "solid",
+        "width": 2
+      },
+      "color": "token:--orin-text-primary",
+      "frame": {
+        "image": "asset:7757faaaf15f8f7900290f42041b07e96fcfac4519e9d5b2ab0331a9f8b4cefa",
+        "repeat": "round",
+        "slice": [
+          8,
+          8,
+          8,
+          8
+        ],
+        "width": 4
+      },
+      "radius": 0
+    },
+    "composer": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-text-primary",
+        "style": "solid",
+        "width": 2
+      },
+      "color": "token:--orin-text-primary",
+      "frame": {
+        "image": "asset:6b1e52ef973824e11867c66133ac57df8199860ba0c4c6a44338f6147137fb06",
+        "repeat": "round",
+        "slice": [
+          10,
+          10,
+          10,
+          10
+        ],
+        "width": 5
+      },
+      "radius": 0,
+      "shadow": [
+        {
+          "blur": 0,
+          "color": "token:--orin-scrim-strong",
+          "x": 3,
+          "y": 3
+        }
+      ]
+    },
+    "field": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-text-primary",
+        "style": "solid",
+        "width": 2
+      },
+      "color": "token:--orin-text-primary",
+      "radius": 0
+    },
+    "header": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-text-primary",
+        "style": "solid",
+        "width": 2
+      }
+    },
+    "icon-button": {
+      "border": {
+        "color": "token:--orin-border-subtle",
+        "style": "solid",
+        "width": 2
+      },
+      "radius": 0
+    },
+    "modal": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-text-primary",
+        "style": "solid",
+        "width": 2
+      },
+      "color": "token:--orin-text-primary",
+      "frame": {
+        "image": "asset:6b1e52ef973824e11867c66133ac57df8199860ba0c4c6a44338f6147137fb06",
+        "repeat": "round",
+        "slice": [
+          10,
+          10,
+          10,
+          10
+        ],
+        "width": 5
+      },
+      "radius": 0,
+      "shadow": [
+        {
+          "blur": 0,
+          "color": "token:--orin-scrim-strong",
+          "x": 4,
+          "y": 4
+        }
+      ]
+    },
+    "popover": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-text-primary",
+        "style": "solid",
+        "width": 2
+      },
+      "color": "token:--orin-text-primary",
+      "frame": {
+        "image": "asset:7757faaaf15f8f7900290f42041b07e96fcfac4519e9d5b2ab0331a9f8b4cefa",
+        "repeat": "round",
+        "slice": [
+          8,
+          8,
+          8,
+          8
+        ],
+        "width": 4
+      },
+      "radius": 0,
+      "shadow": [
+        {
+          "blur": 0,
+          "color": "token:--orin-scrim-strong",
+          "x": 3,
+          "y": 3
+        }
+      ]
+    },
+    "sidebar": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-text-primary",
+        "style": "solid",
+        "width": 2
+      }
+    },
+    "tab": {
+      "border": {
+        "color": "token:--orin-border-subtle",
+        "style": "solid",
+        "width": 2
+      },
+      "radius": 0
+    },
+    "tool-card": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-text-primary",
+        "style": "solid",
+        "width": 2
+      },
+      "color": "token:--orin-text-primary",
+      "frame": {
+        "image": "asset:7757faaaf15f8f7900290f42041b07e96fcfac4519e9d5b2ab0331a9f8b4cefa",
+        "repeat": "round",
+        "slice": [
+          8,
+          8,
+          8,
+          8
+        ],
+        "width": 4
+      },
+      "radius": 0
+    }
+  },
+  "schemaVersion": 1,
+  "shape": {
+    "borderWidth": 2,
+    "bubble": {
+      "shape": "pixel",
+      "tail": true
+    },
+    "glass": 0,
+    "radius": 0
+  },
+  "typography": {
+    "code": {
+      "faces": [
+        {
+          "asset": "asset:83c005d49d8a6a50474c73a5a36ac0468076e9c4a29da7bdb14995d80560a5be",
+          "style": "normal",
+          "weight": [
+            400,
+            700
+          ]
+        }
+      ],
+      "stack": "mono"
+    },
+    "ui": {
+      "faces": [
+        {
+          "asset": "asset:d29abf817463fdba7e9e87fc954cfa2b60ea6534e8a79c46e858a0dc5aa6a6f6",
+          "style": "normal",
+          "weight": [
+            400,
+            400
+          ]
+        }
+      ],
+      "stack": "orin"
+    }
+  },
+  "variants": {
+    "dark": {
+      "palette": {
+        "accent": "#4ee6c8",
+        "background": "#161338",
+        "surface": "#211c4e",
+        "text": "#f7f2ff"
+      },
+      "tokens": {
+        "--orin-accent-ink": "#0b1e1d",
+        "--orin-border-focus": "#4ee6c8",
+        "--orin-border-subtle": "#9a8ce066",
+        "--orin-text-muted": "#b5abdf",
+        "--orin-text-secondary": "#d5cdf3",
+        "--orin-tint-violet-14": "#4ee6c824",
+        "--orin-tint-violet-16": "#4ee6c829",
+        "--orin-tint-violet-25": "#4ee6c840",
+        "--orin-tint-violet-28": "#4ee6c847"
+      }
+    },
+    "light": {
+      "palette": {
+        "accent": "#5a3aa8",
+        "background": "#ebe5f8",
+        "surface": "#fbf9ff",
+        "text": "#1d1640"
+      },
+      "tokens": {
+        "--orin-accent-ink": "#ffffff",
+        "--orin-border-focus": "#5a3aa8",
+        "--orin-border-subtle": "#1d164045",
+        "--orin-text-muted": "#5a4e88",
+        "--orin-text-secondary": "#453a70",
+        "--orin-tint-violet-14": "#5a3aa824",
+        "--orin-tint-violet-16": "#5a3aa829",
+        "--orin-tint-violet-25": "#5a3aa840",
+        "--orin-tint-violet-28": "#5a3aa847"
+      }
+    }
+  },
+  "version": "2.0.0"
+}

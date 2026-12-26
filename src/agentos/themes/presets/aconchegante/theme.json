@@ -1,0 +1,396 @@
+{
+  "author": "Orin",
+  "description": "Canto de leitura ilustrado, luz de fim de tarde, cantos macios e tons terrosos.",
+  "images": {
+    "app-background": {
+      "fit": "cover",
+      "image": "asset:e107ce4e27350fc0185a91faa19a00daf0a92febbae13a7deb78c302ee9a701a",
+      "opacity": 1,
+      "position": {
+        "x": 50,
+        "y": 60
+      },
+      "repeat": "no-repeat",
+      "veil": {
+        "color": "token:--orin-page-bg",
+        "strength": 0.62
+      }
+    },
+    "chat-background": {
+      "fit": "cover",
+      "image": "asset:e107ce4e27350fc0185a91faa19a00daf0a92febbae13a7deb78c302ee9a701a",
+      "opacity": 1,
+      "position": {
+        "x": 50,
+        "y": 60
+      },
+      "repeat": "no-repeat",
+      "veil": {
+        "color": "token:--orin-page-bg",
+        "strength": 0.8
+      }
+    },
+    "empty-state": {
+      "image": "asset:43de667f707c2173f4a1ee93654c203091dfc41a8ffe051f9ad98822e69eb788",
+      "opacity": 1
+    },
+    "home-hero": {
+      "fit": "cover",
+      "image": "asset:87dcc77e13b1323ba831991ed6d766f3605427c79a86440a7e5ffa9807fa90ad",
+      "opacity": 1,
+      "position": {
+        "x": 50,
+        "y": 50
+      },
+      "repeat": "no-repeat",
+      "veil": {
+        "color": "token:--orin-page-bg",
+        "strength": 0
+      }
+    },
+    "mascot": {
+      "image": "asset:343c11acf6d45c781a71db0949fc54295ef96443b3682286eafe146f3f45de8d",
+      "opacity": 1
+    },
+    "sticker-bottom-right": {
+      "image": "asset:4c1fd55263981d528daefaec564a8a767358303fe0ef1c7928044ebf3d539ed7",
+      "maxSize": 88,
+      "opacity": 0.8
+    },
+    "sticker-top-right": {
+      "image": "asset:e425c20c355142c68886e29bc8d258b1534270c66dd5aca0d40bb888a4c16ec8",
+      "maxSize": 104,
+      "opacity": 0.8
+    }
+  },
+  "layout": {
+    "density": "comfortable",
+    "header": "normal",
+    "sidebar": {
+      "side": "left",
+      "style": "docked"
+    }
+  },
+  "name": "Aconchegante",
+  "parts": {
+    "badge": {
+      "border": {
+        "color": "token:--orin-border-subtle",
+        "style": "solid",
+        "width": 1
+      },
+      "radius": 14
+    },
+    "bubble-assistant": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-border-subtle",
+        "style": "solid",
+        "width": 1
+      },
+      "color": "token:--orin-text-primary",
+      "radius": 24,
+      "shadow": [
+        {
+          "blur": 10,
+          "color": "token:--orin-scrim-soft",
+          "x": 0,
+          "y": 2
+        }
+      ]
+    },
+    "bubble-user": {
+      "background": "token:--orin-accent",
+      "border": {
+        "color": "token:--orin-accent-border",
+        "style": "solid",
+        "width": 1
+      },
+      "color": "token:--orin-accent-ink",
+      "radius": 24
+    },
+    "button": {
+      "background": "token:--orin-surface-2",
+      "border": {
+        "color": "token:--orin-border-subtle",
+        "style": "solid",
+        "width": 1
+      },
+      "color": "token:--orin-text-primary",
+      "radius": 14,
+      "shadow": [
+        {
+          "blur": 6,
+          "color": "token:--orin-scrim-soft",
+          "x": 0,
+          "y": 2
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": "token:--orin-surface-3",
+          "borderColor": "token:--orin-accent-border",
+          "color": "token:--orin-text-primary"
+        }
+      }
+    },
+    "button-primary": {
+      "background": "token:--orin-accent",
+      "border": {
+        "color": "token:--orin-accent-border",
+        "style": "solid",
+        "width": 1
+      },
+      "color": "token:--orin-accent-ink",
+      "radius": 14,
+      "shadow": [
+        {
+          "blur": 10,
+          "color": "token:--orin-scrim-soft",
+          "x": 0,
+          "y": 3
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": "token:--orin-accent-hover",
+          "color": "token:--orin-accent-ink"
+        }
+      }
+    },
+    "card": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-border-subtle",
+        "style": "solid",
+        "width": 1
+      },
+      "color": "token:--orin-text-primary",
+      "radius": 20,
+      "shadow": [
+        {
+          "blur": 12,
+          "color": "token:--orin-scrim-soft",
+          "x": 0,
+          "y": 3
+        }
+      ],
+      "states": {
+        "hover": {
+          "borderColor": "token:--orin-accent-border",
+          "shadow": [
+            {
+              "blur": 16,
+              "color": "token:--orin-scrim-soft",
+              "x": 0,
+              "y": 5
+            }
+          ]
+        }
+      }
+    },
+    "chip": {
+      "border": {
+        "color": "token:--orin-border-subtle",
+        "style": "solid",
+        "width": 1
+      },
+      "radius": 16
+    },
+    "code-block": {
+      "background": "token:--orin-surface-2",
+      "border": {
+        "color": "token:--orin-border-subtle",
+        "style": "solid",
+        "width": 1
+      },
+      "color": "token:--orin-text-primary",
+      "radius": 14
+    },
+    "composer": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-border-subtle",
+        "style": "solid",
+        "width": 1.5
+      },
+      "color": "token:--orin-text-primary",
+      "radius": 22,
+      "shadow": [
+        {
+          "blur": 14,
+          "color": "token:--orin-scrim-soft",
+          "x": 0,
+          "y": 4
+        }
+      ]
+    },
+    "field": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-text-muted",
+        "style": "solid",
+        "width": 1.5
+      },
+      "color": "token:--orin-text-primary",
+      "radius": 14
+    },
+    "header": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-border-subtle",
+        "style": "solid",
+        "width": 1
+      }
+    },
+    "icon-button": {
+      "border": {
+        "color": "token:--orin-border-subtle",
+        "style": "solid",
+        "width": 1
+      },
+      "radius": 12
+    },
+    "modal": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-border-subtle",
+        "style": "solid",
+        "width": 1
+      },
+      "color": "token:--orin-text-primary",
+      "radius": 24,
+      "shadow": [
+        {
+          "blur": 18,
+          "color": "token:--orin-scrim-mid",
+          "x": 0,
+          "y": 6
+        }
+      ]
+    },
+    "popover": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-border-subtle",
+        "style": "solid",
+        "width": 1
+      },
+      "color": "token:--orin-text-primary",
+      "radius": 18,
+      "shadow": [
+        {
+          "blur": 14,
+          "color": "token:--orin-scrim-soft",
+          "x": 0,
+          "y": 4
+        }
+      ]
+    },
+    "sidebar": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-border-subtle",
+        "style": "solid",
+        "width": 1
+      }
+    },
+    "tab": {
+      "border": {
+        "color": "token:--orin-border-subtle",
+        "style": "solid",
+        "width": 1
+      },
+      "radius": 12
+    },
+    "tool-card": {
+      "background": "token:--orin-surface-1",
+      "border": {
+        "color": "token:--orin-border-subtle",
+        "style": "solid",
+        "width": 1
+      },
+      "color": "token:--orin-text-primary",
+      "radius": 16
+    }
+  },
+  "schemaVersion": 1,
+  "shape": {
+    "borderWidth": 1,
+    "bubble": {
+      "shape": "rounded",
+      "tail": true
+    },
+    "glass": 0.45,
+    "radius": 1.45
+  },
+  "typography": {
+    "code": {
+      "faces": [
+        {
+          "asset": "asset:83c005d49d8a6a50474c73a5a36ac0468076e9c4a29da7bdb14995d80560a5be",
+          "style": "normal",
+          "weight": [
+            400,
+            700
+          ]
+        }
+      ],
+      "stack": "mono"
+    },
+    "ui": {
+      "faces": [
+        {
+          "asset": "asset:ba344451eab25b217a165363b1982048a5e5830a0daf36577973955a04cac793",
+          "style": "normal",
+          "weight": [
+            400,
+            800
+          ]
+        }
+      ],
+      "stack": "rounded"
+    }
+  },
+  "variants": {
+    "dark": {
+      "palette": {
+        "accent": "#e59a58",
+        "background": "#1b1512",
+        "surface": "#261e1a",
+        "text": "#f4eadc"
+      },
+      "tokens": {
+        "--orin-accent-ink": "#1f130b",
+        "--orin-border-focus": "#e59a58",
+        "--orin-border-subtle": "#ecd9c22b",
+        "--orin-text-muted": "#bba792",
+        "--orin-text-secondary": "#d6c5b2",
+        "--orin-tint-violet-14": "#e59a5824",
+        "--orin-tint-violet-16": "#e59a5829",
+        "--orin-tint-violet-25": "#e59a5840",
+        "--orin-tint-violet-28": "#e59a5847"
+      }
+    },
+    "light": {
+      "palette": {
+        "accent": "#a64924",
+        "background": "#f3ece0",
+        "surface": "#fdfaf3",
+        "text": "#2c2119"
+      },
+      "tokens": {
+        "--orin-accent-ink": "#fffaf4",
+        "--orin-border-focus": "#a64924",
+        "--orin-border-subtle": "#5e46352e",
+        "--orin-text-muted": "#685243",
+        "--orin-text-secondary": "#544134",
+        "--orin-tint-violet-14": "#a6492424",
+        "--orin-tint-violet-16": "#a6492429",
+        "--orin-tint-violet-25": "#a6492440",
+        "--orin-tint-violet-28": "#a6492447"
+      }
+    }
+  },
+  "version": "2.0.0"
+}

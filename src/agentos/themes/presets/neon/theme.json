@@ -1,0 +1,470 @@
+{
+  "author": "Orin",
+  "description": "Metrópole noturna ilustrada, cantos chanfrados, brilho ciano, balões recortados e campo flutuante.",
+  "images": {
+    "app-background": {
+      "fit": "cover",
+      "image": "asset:7b2415fbaee08204809a0388fe8da5fe650be186d3ec1d0cf9e27641d84146d5",
+      "opacity": 1,
+      "position": {
+        "x": 50,
+        "y": 60
+      },
+      "repeat": "no-repeat",
+      "veil": {
+        "color": "#090b14",
+        "strength": 0.6
+      }
+    },
+    "chat-background": {
+      "fit": "cover",
+      "image": "asset:7b2415fbaee08204809a0388fe8da5fe650be186d3ec1d0cf9e27641d84146d5",
+      "opacity": 1,
+      "position": {
+        "x": 50,
+        "y": 60
+      },
+      "repeat": "no-repeat",
+      "veil": {
+        "color": "#090b14",
+        "strength": 0.8
+      }
+    },
+    "empty-state": {
+      "image": "asset:500bb1f4ee1f0dd861be3e129ac2dbdd222bd560c65a73e10b6362c3dbe70177",
+      "opacity": 1
+    },
+    "home-hero": {
+      "fit": "cover",
+      "image": "asset:36edd82f4a843bbd7e8e07b52103244e7992c58868e1ab16c2bfe89e109fc806",
+      "opacity": 1,
+      "position": {
+        "x": 50,
+        "y": 50
+      },
+      "repeat": "no-repeat",
+      "veil": {
+        "color": "#090b14",
+        "strength": 0
+      }
+    },
+    "mascot": {
+      "image": "asset:c39a5b2e2303feb88dc0e13fed0a296c76e6d74d940c2d7bc24b25802295d9b4",
+      "opacity": 1
+    },
+    "sticker-bottom-right": {
+      "image": "asset:88d09d16c17c18a610cedcaf22f67b2cfd3e524622ca4dd3f2f2f83df9bd424d",
+      "maxSize": 88,
+      "opacity": 0.8
+    },
+    "sticker-top-right": {
+      "image": "asset:73171773ec372791e53c49aeb222c751ade69271e216e1879d2678c7f9ff1084",
+      "maxSize": 104,
+      "opacity": 0.8
+    }
+  },
+  "layout": {
+    "composer": {
+      "style": "floating"
+    },
+    "density": "normal",
+    "header": "normal",
+    "sidebar": {
+      "side": "left",
+      "style": "docked"
+    }
+  },
+  "name": "Cyberpunk neon",
+  "parts": {
+    "badge": {
+      "border": {
+        "color": "#e879f977",
+        "style": "solid",
+        "width": 1
+      },
+      "radius": 3
+    },
+    "bubble-assistant": {
+      "background": "#11162a",
+      "border": {
+        "color": "#e879f977",
+        "style": "solid",
+        "width": 1.5
+      },
+      "color": "#eef7ff",
+      "radius": 6
+    },
+    "bubble-user": {
+      "background": {
+        "angle": 135,
+        "kind": "linear",
+        "stops": [
+          {
+            "at": 0,
+            "color": "#14304a"
+          },
+          {
+            "at": 100,
+            "color": "#251a4c"
+          }
+        ],
+        "type": "gradient"
+      },
+      "border": {
+        "color": "#2ee8f5b8",
+        "style": "solid",
+        "width": 1.5
+      },
+      "color": "#eef7ff",
+      "radius": 6
+    },
+    "button": {
+      "background": "#171d36",
+      "border": {
+        "color": "#2ee8f56e",
+        "style": "solid",
+        "width": 1.5
+      },
+      "color": "#eef7ff",
+      "radius": 4,
+      "shadow": [
+        {
+          "blur": 8,
+          "color": "#2ee8f522",
+          "x": 0,
+          "y": 0
+        }
+      ],
+      "states": {
+        "active": {
+          "background": "#12172c",
+          "borderColor": "#e879f9cc",
+          "color": "#eef7ff"
+        },
+        "hover": {
+          "background": "#1f284a",
+          "borderColor": "#2ee8f5cc",
+          "color": "#eef7ff",
+          "shadow": [
+            {
+              "blur": 12,
+              "color": "#2ee8f544",
+              "x": 0,
+              "y": 0
+            }
+          ]
+        }
+      }
+    },
+    "button-primary": {
+      "background": {
+        "angle": 135,
+        "kind": "linear",
+        "stops": [
+          {
+            "at": 0,
+            "color": "#2ee8f5"
+          },
+          {
+            "at": 100,
+            "color": "#64f0d8"
+          }
+        ],
+        "type": "gradient"
+      },
+      "border": {
+        "color": "#9cf8ff",
+        "style": "solid",
+        "width": 1.5
+      },
+      "color": "#04131a",
+      "radius": 4,
+      "shadow": [
+        {
+          "blur": 12,
+          "color": "#2ee8f555",
+          "x": 0,
+          "y": 0
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": "#5bf2fc",
+          "color": "#04131a",
+          "shadow": [
+            {
+              "blur": 16,
+              "color": "#2ee8f575",
+              "x": 0,
+              "y": 0
+            }
+          ]
+        }
+      }
+    },
+    "card": {
+      "background": "#12172b",
+      "border": {
+        "color": "#2ee8f547",
+        "style": "solid",
+        "width": 1
+      },
+      "color": "#eef7ff",
+      "radius": 6,
+      "shadow": [
+        {
+          "blur": 10,
+          "color": "#2ee8f51f",
+          "x": 0,
+          "y": 0
+        }
+      ],
+      "states": {
+        "hover": {
+          "background": "#171d36",
+          "borderColor": "#2ee8f5b0",
+          "color": "#eef7ff",
+          "shadow": [
+            {
+              "blur": 14,
+              "color": "#2ee8f538",
+              "x": 0,
+              "y": 0
+            }
+          ]
+        }
+      }
+    },
+    "chip": {
+      "border": {
+        "color": "#e879f966",
+        "style": "solid",
+        "width": 1
+      },
+      "radius": 3
+    },
+    "code-block": {
+      "background": "#0a0e1c",
+      "border": {
+        "color": "#2ee8f55c",
+        "style": "solid",
+        "width": 1
+      },
+      "color": "#eef7ff",
+      "radius": 4
+    },
+    "composer": {
+      "background": "#141930",
+      "border": {
+        "color": "#2ee8f599",
+        "style": "solid",
+        "width": 1.5
+      },
+      "color": "#eef7ff",
+      "radius": 6,
+      "shadow": [
+        {
+          "blur": 14,
+          "color": "#2ee8f536",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "blur": 16,
+          "color": "#02030aa8",
+          "x": 0,
+          "y": 6
+        }
+      ]
+    },
+    "field": {
+      "background": "#0d1122",
+      "border": {
+        "color": "#2ee8f599",
+        "style": "solid",
+        "width": 1.5
+      },
+      "color": "#eef7ff",
+      "radius": 4
+    },
+    "header": {
+      "background": "#0f1326",
+      "border": {
+        "color": "#2ee8f53d",
+        "style": "solid",
+        "width": 1
+      },
+      "color": "#eef7ff"
+    },
+    "icon-button": {
+      "border": {
+        "color": "#2ee8f538",
+        "style": "solid",
+        "width": 1
+      },
+      "radius": 4
+    },
+    "modal": {
+      "background": "#121629",
+      "border": {
+        "color": "#2ee8f580",
+        "style": "solid",
+        "width": 1.5
+      },
+      "color": "#eef7ff",
+      "radius": 6,
+      "shadow": [
+        {
+          "blur": 18,
+          "color": "#2ee8f536",
+          "x": 0,
+          "y": 0
+        }
+      ]
+    },
+    "popover": {
+      "background": "#12172c",
+      "border": {
+        "color": "#2ee8f570",
+        "style": "solid",
+        "width": 1.5
+      },
+      "color": "#eef7ff",
+      "radius": 4,
+      "shadow": [
+        {
+          "blur": 14,
+          "color": "#2ee8f530",
+          "x": 0,
+          "y": 0
+        }
+      ]
+    },
+    "sidebar": {
+      "background": "#0d1020",
+      "border": {
+        "color": "#2ee8f53d",
+        "style": "solid",
+        "width": 1
+      },
+      "color": "#eef7ff"
+    },
+    "tab": {
+      "border": {
+        "color": "#2ee8f538",
+        "style": "solid",
+        "width": 1
+      },
+      "radius": 4
+    },
+    "tool-card": {
+      "background": "#12172d",
+      "border": {
+        "color": "#c084fc70",
+        "style": "solid",
+        "width": 1
+      },
+      "color": "#eef7ff",
+      "radius": 4
+    }
+  },
+  "schemaVersion": 1,
+  "shape": {
+    "borderWidth": 1.5,
+    "bubble": {
+      "shape": "cut",
+      "tail": true
+    },
+    "glass": 1.05,
+    "radius": 0.25
+  },
+  "terminal": {
+    "ansi": [
+      "#121629",
+      "#ff5c8a",
+      "#3df5b0",
+      "#ffd166",
+      "#4ea8ff",
+      "#e879f9",
+      "#2ee8f5",
+      "#dce8f8",
+      "#364066",
+      "#ff85a8",
+      "#74fac7",
+      "#ffe299",
+      "#82c4ff",
+      "#f3a8ff",
+      "#7af4fc",
+      "#ffffff"
+    ],
+    "background": "#090b14",
+    "cursor": "#2ee8f5",
+    "foreground": "#eef7ff"
+  },
+  "typography": {
+    "code": {
+      "faces": [
+        {
+          "asset": "asset:83c005d49d8a6a50474c73a5a36ac0468076e9c4a29da7bdb14995d80560a5be",
+          "style": "normal",
+          "weight": [
+            400,
+            700
+          ]
+        }
+      ],
+      "stack": "mono"
+    },
+    "ui": {
+      "faces": [
+        {
+          "asset": "asset:7d75be85dd1627e27ec151e9a3701e661bc4f8c2a93611bdd92f3a05d6bbd942",
+          "style": "normal",
+          "weight": [
+            400,
+            500
+          ]
+        },
+        {
+          "asset": "asset:a5888696e9eb1b4bbbecc8eb3922b8369f49d4bddb72263e033cbd17f399be76",
+          "style": "normal",
+          "weight": [
+            600,
+            600
+          ]
+        },
+        {
+          "asset": "asset:ce5095dc1cb200aaa939e38067a0677018d10e9f26ec38cdcf1557ac524fc775",
+          "style": "normal",
+          "weight": [
+            700,
+            700
+          ]
+        }
+      ],
+      "stack": "orin"
+    }
+  },
+  "variants": {
+    "dark": {
+      "palette": {
+        "accent": "#2ee8f5",
+        "background": "#090b14",
+        "surface": "#121629",
+        "text": "#eef7ff"
+      },
+      "tokens": {
+        "--orin-accent-ink": "#04131a",
+        "--orin-border-focus": "#2ee8f5",
+        "--orin-border-subtle": "#2ee8f538",
+        "--orin-text-muted": "#92a9d1",
+        "--orin-text-secondary": "#b7c9e8",
+        "--orin-tint-violet-14": "#2ee8f524",
+        "--orin-tint-violet-16": "#2ee8f529",
+        "--orin-tint-violet-25": "#2ee8f540",
+        "--orin-tint-violet-28": "#2ee8f547"
+      }
+    }
+  },
+  "version": "2.0.0"
+}

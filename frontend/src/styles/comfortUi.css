@@ -88,18 +88,18 @@ html[data-user-message-style="bar"] .chat:not(.conversation-pane--panel):not(.ch
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 6px 12px;
-  background: var(--orin-surface-2);
-  border: 1px solid var(--orin-border);
-  border-left: 3px solid var(--orin-accent);
-  border-radius: 10px;
+  background: var(--orin-part-bubble-user-bg, var(--orin-surface-2));
+  border: var(--orin-part-bubble-user-border-width, var(--orin-border-w)) var(--orin-part-bubble-user-border-style, solid) var(--orin-part-bubble-user-border-color, var(--orin-border));
+  border-left: 3px solid var(--orin-part-bubble-user-border-color, var(--orin-accent));
+  border-radius: var(--orin-part-bubble-user-radius, var(--orin-r-10));
   padding: 12px 16px;
   margin: 4px 0;
   box-sizing: border-box;
 }
 
 html[data-user-message-style="bar"] .chat:not(.conversation-pane--panel):not(.chat--pulse-friendly) .bubble--user:hover {
-  border-color: var(--orin-border-strong);
-  border-left-color: var(--orin-accent);
+  border-color: var(--orin-part-bubble-user-border-color-hover, var(--orin-border-strong));
+  border-left-color: var(--orin-part-bubble-user-border-color-hover, var(--orin-accent));
 }
 
 html[data-user-message-style="bar"] .chat:not(.conversation-pane--panel):not(.chat--pulse-friendly) .bubble--user > .chat__user-avatar {
@@ -123,16 +123,35 @@ html[data-user-message-style="bar"] .chat:not(.conversation-pane--panel):not(.ch
 
 /* ---------- 3. Enhanced Contrast: Tool Cards vs. Working Text vs. Final Reply ---------- */
 
+html[data-chat-contrast="enhanced"] [data-testid="code-tool-call-block"] {
+  background: var(--orin-surface-0);
+  border: var(--orin-border-w) solid var(--orin-border);
+  border-left: 3px solid var(--orin-border-strong);
+  border-radius: var(--orin-r-9);
+  margin: 6px 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
 html[data-chat-contrast="enhanced"] .code-tool-call-block,
-html[data-chat-contrast="enhanced"] [data-testid="code-tool-call-block"],
 html[data-chat-contrast="enhanced"] .code-tool-batch,
 html[data-chat-contrast="enhanced"] .activity-card--tool {
-  background: #0d1017;
-  border: 1px solid rgba(148, 163, 184, 0.16);
-  border-left: 3px solid rgba(148, 163, 184, 0.45);
-  border-radius: 9px;
+  --orin-part-tool-card-bg: initial;
+  --orin-part-tool-card-color: initial;
+  --orin-part-tool-card-radius: initial;
+  --orin-part-tool-card-border-color: initial;
+  --orin-part-tool-card-border-width: initial;
+  --orin-part-tool-card-border-style: initial;
+  --orin-part-tool-card-shadow: initial;
+  --orin-part-tool-card-frame: initial;
+  --orin-part-tool-card-bg-hover: initial;
+  --orin-part-tool-card-color-hover: initial;
+  --orin-part-tool-card-border-color-hover: initial;
+  background: var(--orin-surface-0);
+  border: var(--orin-border-w) solid var(--orin-border);
+  border-left: 3px solid var(--orin-border-strong);
+  border-radius: var(--orin-r-9);
   margin: 6px 0;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
   overflow: hidden;
   box-sizing: border-box;
 }
@@ -140,73 +159,65 @@ html[data-chat-contrast="enhanced"] .activity-card--tool {
 html[data-chat-contrast="enhanced"] .code-tool-call-block:hover,
 html[data-chat-contrast="enhanced"] .code-tool-batch:hover,
 html[data-chat-contrast="enhanced"] .activity-card--tool:hover {
-  border-color: rgba(148, 163, 184, 0.28);
+  border-color: var(--orin-border-strong);
 }
 
 html[data-chat-contrast="enhanced"] .code-tool-call-block__header,
 html[data-chat-contrast="enhanced"] .code-tool-batch__toggle,
 html[data-chat-contrast="enhanced"] .activity-card--tool .activity-card__trigger {
   padding: 7px 12px;
-  background: rgba(255, 255, 255, 0.018);
+  background: var(--orin-surface-translucent);
   border-radius: 0;
   font-family: var(--orin-font-mono);
-}
-
-html[data-chat-contrast="enhanced"] .activity-card--tool .activity-card__trigger {
-  width: 100%;
-  color: #cbd5e1;
 }
 
 /* Color-coding by semantic tool group */
 html[data-chat-contrast="enhanced"] .code-tool-call-block[data-tool-group="exec"],
 html[data-chat-contrast="enhanced"] .code-tool-batch[data-tool-group="exec"],
 html[data-chat-contrast="enhanced"] .activity-card--tool[data-tool-group="exec"] {
-  border-left-color: #34d399;
+  border-left-color: var(--orin-success);
 }
 
-html[data-chat-contrast="enhanced"] .code-tool-call-block[data-tool-group="exec"] .code-tool-call-block__header,
-html[data-chat-contrast="enhanced"] .code-tool-batch[data-tool-group="exec"] .code-tool-batch__toggle {
-  background: rgba(16, 185, 129, 0.055);
+html[data-chat-contrast="enhanced"] .code-tool-call-block[data-tool-group="exec"] .code-tool-call-block__header {
+  background: var(--orin-success-bg);
 }
 
 html[data-chat-contrast="enhanced"] .code-tool-call-block[data-tool-group="exec"] .code-tool-call-block__header strong {
-  color: #6ee7b7;
+  color: var(--orin-success);
 }
 
 html[data-chat-contrast="enhanced"] .code-tool-call-block[data-tool-group="read"],
 html[data-chat-contrast="enhanced"] .code-tool-batch[data-tool-group="read"],
 html[data-chat-contrast="enhanced"] .activity-card--tool[data-tool-group="read"] {
-  border-left-color: #38bdf8;
+  border-left-color: var(--orin-info);
 }
 
-html[data-chat-contrast="enhanced"] .code-tool-call-block[data-tool-group="read"] .code-tool-call-block__header,
-html[data-chat-contrast="enhanced"] .code-tool-batch[data-tool-group="read"] .code-tool-batch__toggle {
-  background: rgba(56, 189, 248, 0.048);
+html[data-chat-contrast="enhanced"] .code-tool-call-block[data-tool-group="read"] .code-tool-call-block__header {
+  background: var(--orin-info-bg);
 }
 
 html[data-chat-contrast="enhanced"] .code-tool-call-block[data-tool-group="read"] .code-tool-call-block__header strong {
-  color: #7dd3fc;
+  color: var(--orin-info);
 }
 
 html[data-chat-contrast="enhanced"] .code-tool-call-block[data-tool-group="edit"],
 html[data-chat-contrast="enhanced"] .code-tool-batch[data-tool-group="edit"],
 html[data-chat-contrast="enhanced"] .activity-card--tool[data-tool-group="edit"] {
-  border-left-color: #a78bfa;
+  border-left-color: var(--orin-accent);
 }
 
-html[data-chat-contrast="enhanced"] .code-tool-call-block[data-tool-group="edit"] .code-tool-call-block__header,
-html[data-chat-contrast="enhanced"] .code-tool-batch[data-tool-group="edit"] .code-tool-batch__toggle {
-  background: rgba(139, 92, 246, 0.06);
+html[data-chat-contrast="enhanced"] .code-tool-call-block[data-tool-group="edit"] .code-tool-call-block__header {
+  background: var(--orin-accent-bg);
 }
 
 html[data-chat-contrast="enhanced"] .code-tool-call-block[data-tool-group="edit"] .code-tool-call-block__header strong {
-  color: #c4b5fd;
+  color: var(--orin-accent);
 }
 
 html[data-chat-contrast="enhanced"] .code-tool-call-block[data-tool-group="subagent"],
 html[data-chat-contrast="enhanced"] .code-tool-batch[data-tool-group="subagent"],
 html[data-chat-contrast="enhanced"] .activity-card--tool[data-tool-group="subagent"] {
-  border-left-color: #c084fc;
+  border-left-color: var(--orin-accent-strong);
 }
 
 /* Running state (highest priority — amber highlight) */
@@ -214,24 +225,30 @@ html[data-chat-contrast="enhanced"] .code-tool-call-block[data-status="running"]
 html[data-chat-contrast="enhanced"] .code-tool-batch[data-running="true"],
 html[data-chat-contrast="enhanced"] .activity-card--tool[data-running="true"],
 html[data-chat-contrast="enhanced"] .activity-card--tool[data-state="waiting_tool"] {
-  background: linear-gradient(90deg, rgba(245, 158, 11, 0.12) 0%, #0e1118 32%);
-  border-color: rgba(245, 158, 11, 0.38);
-  border-left-color: #f59e0b;
+  border-color: var(--orin-warn-border);
+  border-left-color: var(--orin-warn);
 }
 
 html[data-chat-contrast="enhanced"] .code-tool-call-block[data-status="running"] .code-tool-call-block__header,
 html[data-chat-contrast="enhanced"] .code-tool-batch[data-running="true"] .code-tool-batch__toggle {
-  background: rgba(245, 158, 11, 0.08);
+  background: var(--orin-warn-bg);
 }
 
-html[data-chat-contrast="enhanced"] .code-tool-call-block[data-status="running"] .code-tool-call-block__header strong,
-html[data-chat-contrast="enhanced"] .code-tool-batch[data-running="true"] .code-tool-batch__toggle > div > span:nth-child(2) {
-  color: #fcd34d;
+html[data-chat-contrast="enhanced"] .code-tool-call-block[data-status="running"] .code-tool-call-block__header strong {
+  color: var(--orin-warn);
 }
 
 /* Recoverable individual tool failures use calm amber in both standard and enhanced modes;
    red (--orin-danger) is reserved for actual turn/connection failures. */
 .activity-card--tool[data-state="failed"]:not([data-event-type="process.exited"]) {
+  --orin-part-tool-card-bg: initial;
+  --orin-part-tool-card-bg-hover: initial;
+  --orin-part-tool-card-color: initial;
+  --orin-part-tool-card-color-hover: initial;
+  --orin-part-tool-card-frame: initial;
+  --orin-part-tool-card-border-color: initial;
+  --orin-part-tool-card-border-color-hover: initial;
+  --orin-part-tool-card-shadow: initial;
   border-color: var(--orin-warn-border);
   border-left-color: var(--orin-warn);
 }
@@ -244,73 +261,17 @@ html[data-chat-contrast="enhanced"] .code-tool-batch[data-running="true"] .code-
 
 html[data-chat-contrast="enhanced"] .code-tool-call-block[data-status="failed"]:not([data-event-type="process.exited"]),
 html[data-chat-contrast="enhanced"] .activity-card--tool[data-state="failed"]:not([data-event-type="process.exited"]) {
-  border-color: rgba(245, 158, 11, 0.28);
-  border-left-color: #d97706;
-  background: linear-gradient(90deg, rgba(245, 158, 11, 0.085) 0%, #0e1017 30%);
+  border-color: var(--orin-warn-border);
+  border-left-color: var(--orin-warn);
+  background: linear-gradient(90deg, var(--orin-warn-bg) 0%, var(--orin-surface-0) 32%);
 }
 
 html[data-chat-contrast="enhanced"] .code-tool-call-block[data-status="failed"]:not([data-event-type="process.exited"]) .code-tool-call-block__header {
-  background: rgba(245, 158, 11, 0.07);
+  background: var(--orin-warn-bg);
 }
 
 html[data-chat-contrast="enhanced"] .code-tool-call-block[data-status="failed"]:not([data-event-type="process.exited"]) .code-tool-call-block__header strong {
-  color: #fcd34d;
-}
-
-html[data-chat-contrast="enhanced"] .code-tool-failure-group--calm {
-  border-color: rgba(245, 158, 11, 0.26);
-  background: rgba(245, 158, 11, 0.065);
-}
-
-html[data-chat-contrast="enhanced"] .code-tool-failure-group--proc {
-  border-color: rgba(148, 163, 184, 0.16);
-  background: rgba(255, 255, 255, 0.025);
-}
-
-/* High-contrast terminal output, diffs, activity details & nested tool batches */
-html[data-chat-contrast="enhanced"] [data-testid="code-tool-terminal-output"] {
-  background: #080a0f;
-  border-top: 1px solid rgba(148, 163, 184, 0.14);
-  padding: 10px 14px;
-}
-
-html[data-chat-contrast="enhanced"] [data-testid="code-tool-terminal-output"] > div:first-child {
-  color: #7dd3fc;
-  font-weight: 500;
-  padding-bottom: 6px;
-  margin-bottom: 6px;
-  border-bottom: 1px dashed rgba(148, 163, 184, 0.16);
-  overflow-wrap: anywhere;
-}
-
-html[data-chat-contrast="enhanced"] [data-testid="code-tool-terminal-output"] pre {
-  color: #cbd5e1;
-  max-height: 300px;
-  overflow-y: auto;
-}
-
-html[data-chat-contrast="enhanced"] [data-testid="code-tool-diff-view"] {
-  background: #080a0f;
-  border-top: 1px solid rgba(148, 163, 184, 0.14);
-  padding: 8px 12px;
-}
-
-html[data-chat-contrast="enhanced"] .activity-detail__terminal-stream,
-html[data-chat-contrast="enhanced"] .activity-detail__content {
-  background: #080a0f;
-  border: 1px solid rgba(148, 163, 184, 0.15);
-  color: #cbd5e1;
-}
-
-html[data-chat-contrast="enhanced"] .code-tool-batch__items {
-  border-left: 2px solid rgba(148, 163, 184, 0.24);
-  margin: 4px 10px 8px 14px;
-  padding: 4px 0 4px 12px;
-}
-
-html[data-chat-contrast="enhanced"] .code-tool-batch__items .code-tool-call-block {
-  margin: 4px 0;
-  background: #0a0d13;
+  color: var(--orin-warn);
 }
 
 /* Late background process.exited notifications render as a subtle neutral row
@@ -326,11 +287,27 @@ html[data-chat-contrast="enhanced"] .code-tool-batch__items .code-tool-call-bloc
 }
 
 .activity-card[data-event-type="process.exited"] {
+  --orin-part-tool-card-bg: initial;
+  --orin-part-tool-card-bg-hover: initial;
+  --orin-part-tool-card-color: initial;
+  --orin-part-tool-card-color-hover: initial;
+  --orin-part-tool-card-frame: initial;
+  --orin-part-tool-card-border-color: initial;
+  --orin-part-tool-card-border-color-hover: initial;
+  --orin-part-tool-card-shadow: initial;
   border-color: var(--orin-border-subtle);
   background: var(--orin-surface-translucent);
 }
 
 .activity-card[data-event-type="process.exited"]:hover {
+  --orin-part-tool-card-bg: initial;
+  --orin-part-tool-card-bg-hover: initial;
+  --orin-part-tool-card-color: initial;
+  --orin-part-tool-card-color-hover: initial;
+  --orin-part-tool-card-frame: initial;
+  --orin-part-tool-card-border-color: initial;
+  --orin-part-tool-card-border-color-hover: initial;
+  --orin-part-tool-card-shadow: initial;
   border-color: var(--orin-border);
 }
 
@@ -341,18 +318,14 @@ html[data-chat-contrast="enhanced"] .code-tool-batch__items .code-tool-call-bloc
 }
 
 html[data-chat-contrast="enhanced"] .code-tool-call-block[data-event-type="process.exited"] {
-  background: rgba(255, 255, 255, 0.022);
-  border: 1px solid rgba(148, 163, 184, 0.14);
-  border-left: 2px solid rgba(148, 163, 184, 0.35);
-  border-radius: 7px;
-  margin: 3px 0;
+  background: var(--orin-surface-translucent);
+  border: var(--orin-border-w) solid var(--orin-border-subtle);
+  border-left: 2px solid var(--orin-border-strong);
   box-shadow: none;
-  opacity: 0.78;
 }
 
 html[data-chat-contrast="enhanced"] .code-tool-call-block[data-event-type="process.exited"]:hover {
-  opacity: 1;
-  border-color: rgba(148, 163, 184, 0.26);
+  border-color: var(--orin-border);
 }
 
 html[data-chat-contrast="enhanced"] .code-tool-call-block[data-event-type="process.exited"] .code-tool-call-block__header {
@@ -362,410 +335,107 @@ html[data-chat-contrast="enhanced"] .code-tool-call-block[data-event-type="proce
 }
 
 html[data-chat-contrast="enhanced"] .code-tool-call-block[data-event-type="process.exited"] .code-tool-call-block__header strong {
-  color: #94a3b8;
+  color: var(--orin-text-secondary);
   font-weight: var(--orin-font-weight-medium, 500);
 }
 
 /* Real turn/connection failures (non-tool activity cards, excluding background process.exited) stay distinctly red */
 .activity-card:not(.activity-card--tool):not([data-event-type="process.exited"])[data-state="failed"] {
+  --orin-part-tool-card-bg: initial;
+  --orin-part-tool-card-bg-hover: initial;
+  --orin-part-tool-card-color: initial;
+  --orin-part-tool-card-color-hover: initial;
+  --orin-part-tool-card-frame: initial;
+  --orin-part-tool-card-border-color: initial;
+  --orin-part-tool-card-border-color-hover: initial;
+  --orin-part-tool-card-shadow: initial;
   border-color: var(--orin-danger-border);
   border-left: 3px solid var(--orin-danger);
   background: linear-gradient(90deg, var(--orin-danger-bg) 0%, var(--orin-surface-1) 36%);
 }
 
-html[data-chat-contrast="enhanced"] .activity-card:not(.activity-card--tool):not([data-event-type="process.exited"])[data-state="failed"] {
-  border-color: rgba(248, 113, 113, 0.5);
-  border-left: 3px solid #ef4444;
-  background: linear-gradient(90deg, rgba(239, 68, 68, 0.14) 0%, #170f13 35%);
-}
-
-/* Full-width user message strip high-contrast polish */
-html[data-chat-contrast="enhanced"][data-user-message-style="bar"] .chat:not(.conversation-pane--panel):not(.chat--pulse-friendly) .bubble--user {
-  background: #1f2029;
-  border-color: rgba(255, 255, 255, 0.11);
-  border-left-color: var(--orin-accent, #b4a4ef);
-}
-
-html[data-chat-contrast="enhanced"][data-user-message-style="bar"] .chat:not(.conversation-pane--panel):not(.chat--pulse-friendly) .bubble--user:hover {
-  border-color: rgba(255, 255, 255, 0.18);
-  border-left-color: var(--orin-accent, #b4a4ef);
-}
-
-html[data-chat-contrast="enhanced"][data-user-message-style="bar"] .chat:not(.conversation-pane--panel):not(.chat--pulse-friendly) .bubble--user > p,
-html[data-chat-contrast="enhanced"][data-user-message-style="bar"] .chat:not(.conversation-pane--panel):not(.chat--pulse-friendly) .bubble--user > .chat-message__text-enter {
-  color: #f6f5fc;
-}
-
-/* Intermediate working text (between tool calls or streaming) vs. crisp final reply */
-html[data-chat-contrast="enhanced"] .turn-timeline__text:has(~ .turn-timeline__activity :is(.code-tool-call-block, .code-tool-batch, .subagent-task-group, .parallel-subagents-group, .activity-card--tool)),
-html[data-chat-contrast="enhanced"] .turn-timeline__text[data-streaming="true"] {
+/* Intermediate working text (between tool calls) vs. clean final reply */
+html[data-chat-contrast="enhanced"] .turn-timeline__text:has(~ .turn-timeline__activity :is(.code-tool-call-block, .code-tool-batch, .subagent-task-group, .parallel-subagents-group, .activity-card--tool)) {
+  --orin-part-tool-card-bg: initial;
+  --orin-part-tool-card-color: initial;
+  --orin-part-tool-card-radius: initial;
+  --orin-part-tool-card-border-color: initial;
+  --orin-part-tool-card-border-width: initial;
+  --orin-part-tool-card-border-style: initial;
+  --orin-part-tool-card-shadow: initial;
+  --orin-part-tool-card-frame: initial;
+  --orin-part-tool-card-bg-hover: initial;
+  --orin-part-tool-card-color-hover: initial;
+  --orin-part-tool-card-border-color-hover: initial;
   position: relative;
-  margin: 8px 0;
-  padding: 10px 15px;
-  border-radius: 9px;
-  background: rgba(180, 164, 239, 0.065);
-  border: 1px solid rgba(180, 164, 239, 0.18);
-  border-left: 3px solid #c4b5fd;
-  color: #f5f3ff;
-}
-
-html[data-chat-contrast="enhanced"] .turn-timeline__text:has(~ .turn-timeline__activity :is(.code-tool-call-block, .code-tool-batch, .subagent-task-group, .parallel-subagents-group, .activity-card--tool)) .markdown-message,
-html[data-chat-contrast="enhanced"] .turn-timeline__text[data-streaming="true"] .markdown-message {
-  color: #f5f3ff;
+  margin: 10px 0;
+  padding: 10px 14px 10px 16px;
+  border-radius: var(--orin-r-9);
+  background: var(--orin-surface-2);
+  border: var(--orin-border-w) solid var(--orin-border-subtle);
+  border-left: 3px solid var(--orin-accent);
+  color: var(--orin-text-primary);
 }
 
 html[data-chat-contrast="enhanced"] .turn-timeline__activity + .turn-timeline__text:not(:has(~ .turn-timeline__activity :is(.code-tool-call-block, .code-tool-batch, .subagent-task-group, .parallel-subagents-group, .activity-card--tool))):not([data-streaming="true"]) {
+  --orin-part-tool-card-bg: initial;
+  --orin-part-tool-card-color: initial;
+  --orin-part-tool-card-radius: initial;
+  --orin-part-tool-card-border-color: initial;
+  --orin-part-tool-card-border-width: initial;
+  --orin-part-tool-card-border-style: initial;
+  --orin-part-tool-card-shadow: initial;
+  --orin-part-tool-card-frame: initial;
+  --orin-part-tool-card-bg-hover: initial;
+  --orin-part-tool-card-color-hover: initial;
+  --orin-part-tool-card-border-color-hover: initial;
   margin-top: 10px;
   padding-top: 14px;
-  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  border-top: var(--orin-border-w) solid var(--orin-border);
 }
 
-html[data-chat-contrast="enhanced"] .bubble--assistant .markdown-message {
-  color: #f4f3fa;
-}
-
-html[data-chat-contrast="enhanced"] .bubble--assistant .markdown-message strong,
-html[data-chat-contrast="enhanced"] .bubble--assistant .markdown-message h1,
-html[data-chat-contrast="enhanced"] .bubble--assistant .markdown-message h2,
-html[data-chat-contrast="enhanced"] .bubble--assistant .markdown-message h3 {
-  color: #ffffff;
-}
-
-/* Subagent groups & thought blocks */
+/* Subagent groups & thought blocks.
+   Opaque surface-0 background (like tool cards): stacked translucent tints
+   lightened the backdrop and pushed muted/secondary text below WCAG 4.5:1.
+   Status is conveyed by the border colors instead. */
 html[data-chat-contrast="enhanced"] .subagent-task-group {
   background: var(--orin-surface-0);
-  border: 1px solid rgba(167, 139, 250, 0.24);
-  border-left: 3px solid #a78bfa;
-  border-radius: 9px;
+  border: var(--orin-border-w) solid var(--orin-accent-border);
+  border-left: 3px solid var(--orin-accent);
+  border-radius: var(--orin-r-9);
   padding: 8px 12px;
   margin: 6px 0;
 }
 
 html[data-chat-contrast="enhanced"] .subagent-task-group[data-status="running"] {
-  border-color: rgba(245, 158, 11, 0.36);
-  border-left-color: #f59e0b;
+  border-color: var(--orin-warn-border);
+  border-left-color: var(--orin-warn);
 }
 
 html[data-chat-contrast="enhanced"] .subagent-task-group[data-status="completed"] {
-  border-left-color: #34d399;
+  border-left-color: var(--orin-success);
 }
 
 html[data-chat-contrast="enhanced"] .subagent-task-group[data-status="failed"] {
-  border-color: rgba(245, 158, 11, 0.3);
-  border-left-color: #d97706;
+  border-color: var(--orin-warn-border);
+  border-left-color: var(--orin-warn);
 }
 
 html[data-chat-contrast="enhanced"] .parallel-subagents-group {
   background: var(--orin-surface-0);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-left: 3px solid rgba(180, 164, 239, 0.65);
-  border-radius: 10px;
+  border: var(--orin-border-w) solid var(--orin-border);
+  border-left: 3px solid var(--orin-accent);
+  border-radius: var(--orin-r-10);
   padding: 10px 12px;
   margin: 8px 0;
 }
 
 html[data-chat-contrast="enhanced"] .thought-block {
-  background: rgba(255, 255, 255, 0.02);
-  border-left: 2px solid rgba(148, 163, 184, 0.28);
-  border-radius: 0 7px 7px 0;
+  background: var(--orin-surface-translucent);
+  border-left: 2px solid var(--orin-border-strong);
+  border-radius: 0 var(--orin-r-7) var(--orin-r-7) 0;
   padding: 6px 12px;
   margin: 5px 0;
-}
-
-html[data-chat-contrast="enhanced"] .thought-block__body {
-  color: #8f95ab;
-}
-
-/* ChatLiveStatusBar high-contrast polish */
-html[data-chat-contrast="enhanced"] .chat-live-status {
-  border-color: rgba(148, 163, 184, 0.16);
-  background: rgba(18, 20, 28, 0.88);
-  color: #cbd5e1;
-}
-
-html[data-chat-contrast="enhanced"] .chat-live-status.is-running {
-  border-color: rgba(245, 158, 11, 0.34);
-  background: linear-gradient(90deg, rgba(245, 158, 11, 0.11) 0%, rgba(18, 20, 28, 0.94) 36%);
-}
-
-html[data-chat-contrast="enhanced"] .chat-live-status.is-waiting {
-  border-color: rgba(52, 211, 153, 0.32);
-  background: linear-gradient(90deg, rgba(52, 211, 153, 0.1) 0%, rgba(18, 20, 28, 0.92) 40%);
-}
-
-html[data-chat-contrast="enhanced"] .chat-live-status.is-waiting-background {
-  border-color: rgba(96, 165, 250, 0.28);
-  background: linear-gradient(90deg, rgba(96, 165, 250, 0.1) 0%, rgba(18, 20, 28, 0.92) 40%);
-}
-
-html[data-chat-contrast="enhanced"] .chat-live-status.is-error {
-  border-color: rgba(248, 113, 113, 0.52);
-  background: linear-gradient(90deg, rgba(239, 68, 68, 0.16) 0%, rgba(28, 16, 20, 0.95) 45%);
-  color: #fecaca;
-}
-
-html[data-chat-contrast="enhanced"] .chat-live-status.is-idle {
-  border-color: rgba(52, 211, 153, 0.18);
-  background: rgba(18, 20, 28, 0.72);
-}
-
-html[data-chat-contrast="enhanced"] .chat-live-status.is-cancelled {
-  border-color: rgba(148, 163, 184, 0.2);
-  background: rgba(18, 20, 28, 0.78);
-}
-
-html[data-chat-contrast="enhanced"] .chat-live-status.is-running .chat-live-status__title {
-  color: #fde68a;
-}
-
-html[data-chat-contrast="enhanced"] .chat-live-status.is-waiting .chat-live-status__title,
-html[data-chat-contrast="enhanced"] .chat-live-status.is-idle .chat-live-status__title {
-  color: #86efac;
-}
-
-html[data-chat-contrast="enhanced"] .chat-live-status.is-waiting-background .chat-live-status__title {
-  color: #93c5fd;
-}
-
-html[data-chat-contrast="enhanced"] .chat-live-status.is-error .chat-live-status__title {
-  color: #fca5a5;
-}
-
-html[data-chat-contrast="enhanced"] .chat-live-status.is-error .chat-live-status__detail {
-  color: #fecaca;
-}
-
-html[data-chat-contrast="enhanced"] .chat-live-status__detail {
-  color: #94a3b8;
-}
-
-html[data-chat-contrast="enhanced"] .chat-live-status__clock {
-  color: #e2e8f0;
-  background: rgba(255, 255, 255, 0.06);
-}
-
-/* Enhanced-contrast vertical breathing room for comfort/large reading modes */
-html[data-chat-contrast="enhanced"][data-chat-font="comfort"] .chat__thread,
-html[data-chat-contrast="enhanced"][data-chat-font="large"] .chat__thread {
-  gap: 20px;
-}
-
-html[data-chat-contrast="enhanced"][data-chat-font="comfort"] .turn-timeline,
-html[data-chat-contrast="enhanced"][data-chat-font="large"] .turn-timeline {
-  gap: 11px;
-}
-
-html[data-chat-contrast="enhanced"][data-chat-font="comfort"] .markdown-message > :first-child,
-html[data-chat-contrast="enhanced"][data-chat-font="large"] .markdown-message > :first-child {
-  margin-top: 0;
-}
-
-html[data-chat-contrast="enhanced"][data-chat-font="comfort"] .markdown-message > :last-child,
-html[data-chat-contrast="enhanced"][data-chat-font="large"] .markdown-message > :last-child {
-  margin-bottom: 0;
-}
-
-html[data-chat-contrast="enhanced"][data-chat-font="comfort"] .markdown-message ul,
-html[data-chat-contrast="enhanced"][data-chat-font="comfort"] .markdown-message ol,
-html[data-chat-contrast="enhanced"][data-chat-font="large"] .markdown-message ul,
-html[data-chat-contrast="enhanced"][data-chat-font="large"] .markdown-message ol {
-  padding-left: 1.45em;
-}
-
-html[data-chat-contrast="enhanced"][data-chat-font="comfort"] .markdown-message h1,
-html[data-chat-contrast="enhanced"][data-chat-font="comfort"] .markdown-message h2,
-html[data-chat-contrast="enhanced"][data-chat-font="comfort"] .markdown-message h3,
-html[data-chat-contrast="enhanced"][data-chat-font="comfort"] .markdown-message h4,
-html[data-chat-contrast="enhanced"][data-chat-font="large"] .markdown-message h1,
-html[data-chat-contrast="enhanced"][data-chat-font="large"] .markdown-message h2,
-html[data-chat-contrast="enhanced"][data-chat-font="large"] .markdown-message h3,
-html[data-chat-contrast="enhanced"][data-chat-font="large"] .markdown-message h4 {
-  margin-top: 1.05em;
-  margin-bottom: 0.45em;
-}
-
-html[data-chat-contrast="enhanced"][data-chat-font="comfort"] .markdown-message hr,
-html[data-chat-contrast="enhanced"][data-chat-font="large"] .markdown-message hr {
-  margin-top: 1.1em;
-  margin-bottom: 1.1em;
-  border-color: var(--orin-border);
-}
-
-/* Light theme overrides for enhanced contrast */
-html[data-theme="light"][data-chat-contrast="enhanced"][data-user-message-style="bar"] .chat:not(.conversation-pane--panel):not(.chat--pulse-friendly) .bubble--user {
-  background: #f0eef9;
-  border-color: rgba(20, 20, 36, 0.12);
-  border-left-color: var(--orin-accent-strong, #6d56c6);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"][data-user-message-style="bar"] .chat:not(.conversation-pane--panel):not(.chat--pulse-friendly) .bubble--user > p,
-html[data-theme="light"][data-chat-contrast="enhanced"][data-user-message-style="bar"] .chat:not(.conversation-pane--panel):not(.chat--pulse-friendly) .bubble--user > .chat-message__text-enter {
-  color: #161521;
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .code-tool-call-block,
-html[data-theme="light"][data-chat-contrast="enhanced"] [data-testid="code-tool-call-block"],
-html[data-theme="light"][data-chat-contrast="enhanced"] .code-tool-batch,
-html[data-theme="light"][data-chat-contrast="enhanced"] .activity-card--tool {
-  background: #f3f5f9;
-  border-color: rgba(15, 23, 42, 0.14);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .activity-card--tool .activity-card__trigger {
-  color: var(--orin-text-primary);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .code-tool-call-block[data-tool-group="exec"] .code-tool-call-block__header strong {
-  color: var(--orin-success);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .code-tool-call-block[data-tool-group="read"] .code-tool-call-block__header strong {
-  color: var(--orin-info);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .code-tool-call-block[data-tool-group="edit"] .code-tool-call-block__header strong {
-  color: var(--orin-accent-strong);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .code-tool-call-block[data-status="running"],
-html[data-theme="light"][data-chat-contrast="enhanced"] .code-tool-batch[data-running="true"],
-html[data-theme="light"][data-chat-contrast="enhanced"] .activity-card--tool[data-running="true"],
-html[data-theme="light"][data-chat-contrast="enhanced"] .activity-card--tool[data-state="waiting_tool"],
-html[data-theme="light"][data-chat-contrast="enhanced"] .code-tool-call-block[data-status="failed"]:not([data-event-type="process.exited"]),
-html[data-theme="light"][data-chat-contrast="enhanced"] .activity-card--tool[data-state="failed"]:not([data-event-type="process.exited"]) {
-  background: linear-gradient(90deg, var(--orin-warn-bg) 0%, #f3f5f9 36%);
-  border-color: var(--orin-warn-border);
-  border-left-color: var(--orin-warn);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .code-tool-call-block[data-status="running"] .code-tool-call-block__header strong,
-html[data-theme="light"][data-chat-contrast="enhanced"] .code-tool-batch[data-running="true"] .code-tool-batch__toggle > div > span:nth-child(2),
-html[data-theme="light"][data-chat-contrast="enhanced"] .code-tool-call-block[data-status="failed"]:not([data-event-type="process.exited"]) .code-tool-call-block__header strong {
-  color: var(--orin-warn);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .code-tool-call-block[data-event-type="process.exited"] {
-  background: var(--orin-surface-translucent);
-  border-color: var(--orin-border-subtle);
-  border-left-color: var(--orin-border-strong);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .code-tool-call-block[data-event-type="process.exited"] .code-tool-call-block__header strong {
-  color: var(--orin-text-secondary);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .activity-card:not(.activity-card--tool):not([data-event-type="process.exited"])[data-state="failed"] {
-  border-color: var(--orin-danger-border);
-  border-left-color: var(--orin-danger);
-  background: linear-gradient(90deg, var(--orin-danger-bg) 0%, var(--orin-surface-1) 36%);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] [data-testid="code-tool-terminal-output"],
-html[data-theme="light"][data-chat-contrast="enhanced"] [data-testid="code-tool-diff-view"],
-html[data-theme="light"][data-chat-contrast="enhanced"] .activity-detail__terminal-stream,
-html[data-theme="light"][data-chat-contrast="enhanced"] .activity-detail__content {
-  background: #eaeff6;
-  border-top-color: rgba(15, 23, 42, 0.12);
-  color: #1e293b;
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] [data-testid="code-tool-terminal-output"] > div:first-child {
-  color: #0369a1;
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] [data-testid="code-tool-terminal-output"] pre {
-  color: #1e293b;
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .code-tool-batch__items .code-tool-call-block {
-  background: #eef2f7;
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .turn-timeline__text:has(~ .turn-timeline__activity :is(.code-tool-call-block, .code-tool-batch, .subagent-task-group, .parallel-subagents-group, .activity-card--tool)),
-html[data-theme="light"][data-chat-contrast="enhanced"] .turn-timeline__text[data-streaming="true"] {
-  background: rgba(109, 86, 198, 0.07);
-  border-color: rgba(109, 86, 198, 0.2);
-  border-left-color: #6d56c6;
-  color: #161521;
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .turn-timeline__text:has(~ .turn-timeline__activity :is(.code-tool-call-block, .code-tool-batch, .subagent-task-group, .parallel-subagents-group, .activity-card--tool)) .markdown-message,
-html[data-theme="light"][data-chat-contrast="enhanced"] .turn-timeline__text[data-streaming="true"] .markdown-message,
-html[data-theme="light"][data-chat-contrast="enhanced"] .bubble--assistant .markdown-message,
-html[data-theme="light"][data-chat-contrast="enhanced"] .bubble--assistant .markdown-message strong,
-html[data-theme="light"][data-chat-contrast="enhanced"] .bubble--assistant .markdown-message h1,
-html[data-theme="light"][data-chat-contrast="enhanced"] .bubble--assistant .markdown-message h2,
-html[data-theme="light"][data-chat-contrast="enhanced"] .bubble--assistant .markdown-message h3 {
-  color: #161521;
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .turn-timeline__activity + .turn-timeline__text:not(:has(~ .turn-timeline__activity :is(.code-tool-call-block, .code-tool-batch, .subagent-task-group, .parallel-subagents-group, .activity-card--tool))):not([data-streaming="true"]) {
-  border-top-color: var(--orin-border);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .thought-block__body {
-  color: var(--orin-text-secondary);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .chat-live-status {
-  border-color: var(--orin-border);
-  background: var(--orin-surface-2);
-  color: var(--orin-text-secondary);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .chat-live-status.is-running {
-  border-color: var(--orin-warn-border);
-  background: linear-gradient(90deg, var(--orin-warn-bg) 0%, var(--orin-surface-2) 40%);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .chat-live-status.is-waiting {
-  border-color: var(--orin-success-border);
-  background: linear-gradient(90deg, var(--orin-success-bg) 0%, var(--orin-surface-2) 42%);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .chat-live-status.is-waiting-background {
-  border-color: var(--orin-border-strong);
-  background: linear-gradient(90deg, var(--orin-info-bg) 0%, var(--orin-surface-2) 42%);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .chat-live-status.is-error {
-  border-color: var(--orin-danger-border);
-  background: linear-gradient(90deg, var(--orin-danger-bg) 0%, var(--orin-surface-2) 45%);
-  color: var(--orin-danger);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .chat-live-status.is-idle,
-html[data-theme="light"][data-chat-contrast="enhanced"] .chat-live-status.is-cancelled {
-  border-color: var(--orin-border-subtle);
-  background: var(--orin-surface-1);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .chat-live-status.is-running .chat-live-status__title {
-  color: var(--orin-warn);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .chat-live-status.is-waiting .chat-live-status__title,
-html[data-theme="light"][data-chat-contrast="enhanced"] .chat-live-status.is-idle .chat-live-status__title {
-  color: var(--orin-success);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .chat-live-status.is-waiting-background .chat-live-status__title {
-  color: var(--orin-info);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .chat-live-status.is-error .chat-live-status__title,
-html[data-theme="light"][data-chat-contrast="enhanced"] .chat-live-status.is-error .chat-live-status__detail {
-  color: var(--orin-danger);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .chat-live-status__detail {
-  color: var(--orin-text-secondary);
-}
-
-html[data-theme="light"][data-chat-contrast="enhanced"] .chat-live-status__clock {
-  color: var(--orin-text-primary);
-  background: var(--orin-surface-translucent);
 }
 
 /* ---------- 4. Reading Comfort & Vertical Breathing Room ---------- */
@@ -844,10 +514,10 @@ html[data-chat-font="large"] .composer__input {
   width: 28px;
   height: 28px;
   padding: 0;
-  border-radius: 8px;
-  border: 1px solid var(--orin-border);
-  background: var(--orin-surface-translucent);
-  color: var(--orin-text-secondary);
+  border-radius: var(--orin-part-icon-button-radius, var(--orin-r-8));
+  border: var(--orin-part-icon-button-border-width, var(--orin-border-w)) var(--orin-part-icon-button-border-style, solid) var(--orin-part-icon-button-border-color, var(--orin-border));
+  background: var(--orin-part-icon-button-bg, var(--orin-surface-translucent));
+  color: var(--orin-part-icon-button-color, var(--orin-text-secondary));
   font-size: 17px;
   line-height: 1;
   cursor: pointer;
@@ -856,8 +526,8 @@ html[data-chat-font="large"] .composer__input {
 }
 
 .update-banner__close:hover {
-  background: var(--orin-surface-hover);
-  border-color: var(--orin-border-strong);
-  color: var(--orin-text-primary);
+  background: var(--orin-part-icon-button-bg-hover, var(--orin-surface-hover));
+  border-color: var(--orin-part-icon-button-border-color-hover, var(--orin-border-strong));
+  color: var(--orin-part-icon-button-color-hover, var(--orin-text-primary));
 }
 

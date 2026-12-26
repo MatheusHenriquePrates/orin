@@ -1907,6 +1907,7 @@ pulse_instances = Table(
     Column("last_reflected_at", DateTime(timezone=True), nullable=True),
     Column("last_deep_reflected_at", DateTime(timezone=True), nullable=True),
     Column("last_cycle_json", Text, nullable=True),
+    Column("session_permission_mode", String(32), nullable=True),
     UniqueConstraint("user_id", "slug", name="uq_pulse_instances_user_slug"),
     CheckConstraint(
         "status IN ('active', 'paused', 'sleeping', 'quota_limited')",
@@ -2426,6 +2427,36 @@ Index(
 )
 
 
+user_theme_state = Table(
+    "user_theme_state",
+    metadata,
+    Column("user_id", String(255), primary_key=True),
+    Column("general_ref", String(80), nullable=True),
+    Column("chat_ref", String(80), nullable=True),
+    Column("code_ref", String(80), nullable=True),
+    Column("pulse_ref", String(80), nullable=True),
+    Column("use_theme_layout", Boolean, nullable=False, server_default=true()),
+    Column("revision", Integer, nullable=False, server_default="0"),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+
+user_theme_css_approvals = Table(
+    "user_theme_css_approvals",
+    metadata,
+    Column("user_id", String(255), nullable=False),
+    Column("theme_id", String(80), nullable=False),
+    Column("css_sha256", String(64), nullable=False),
+    Column("approved_at", DateTime(timezone=True), nullable=False),
+    PrimaryKeyConstraint(
+        "user_id",
+        "theme_id",
+        "css_sha256",
+        name="pk_user_theme_css_approvals",
+    ),
+)
+
+
 def create_engine_for_tests(url: str = "sqlite:///:memory:", **kwargs):
     return create_engine(url, future=True, **kwargs)
 
@@ -2518,5 +2549,7 @@ __all__ = [
     "pulse_notification_deliveries",
     "user_presence_heartbeats",
     "pulse_action_resolutions",
+    "user_theme_state",
+    "user_theme_css_approvals",
     "create_engine_for_tests",
 ]
