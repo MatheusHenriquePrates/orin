@@ -227,6 +227,8 @@ def test_specificity_beats_measured_app_maximum_from_real_frontend_css() -> None
 
     for css_file in sorted(FRONTEND_SRC.rglob("*.css")):
         rel = css_file.relative_to(FRONTEND_SRC).as_posix()
+        if rel == "styles/contrasteForte.css":
+            continue  # every rule there is html:not([data-custom-theme]): it never competes with a custom theme
         parsed = tinycss2.parse_stylesheet(
             css_file.read_text(encoding="utf-8"),
             skip_comments=True,
