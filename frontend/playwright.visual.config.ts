@@ -32,6 +32,6 @@ export default defineConfig({
     reuseExistingServer: true,
     // Visual fixtures inject their own CSRF bootstrap, so their rendered state
     // must not inherit loopback mode from an interactive local runtime.
-    env: { ...processEnv, VITE_AUTH_MODE: '' },
+    env: { ...processEnv, VITE_AUTH_MODE: '', VITE_ORIN_CHAT_MODE: 'on' },
   },
 })

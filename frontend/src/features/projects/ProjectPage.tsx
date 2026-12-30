@@ -13,6 +13,7 @@ import {
 import { inspectNewWorkspaceFolder } from '../../api/workspace'
 import { OrinActivityCenter } from '../../components/OrinActivityCenter'
 import { useInsideWorkspaceShell, useWorkspaceShellSlots } from '../../app/WorkspaceShellContext'
+import { chatModeOffered } from '../../app/chatMode'
 import { WorkspaceNavigation } from './WorkspaceNavigation'
 import { usePulseLive } from '../pulse/PulseLiveContext'
 import { openPulseConversation } from '../pulse/pulseNavigation'
@@ -185,7 +186,7 @@ export function ProjectPage({ client }: ProjectPageProps) {
 
   const handleComposerSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    const targetMode = composerMode === 'code' ? 'code' : 'chat'
+    const targetMode = composerMode === 'code' || !chatModeOffered() ? 'code' : 'chat'
     const trimmedPrompt = composerPrompt.trim()
     const query = trimmedPrompt
       ? `?mode=${targetMode}&prompt=${encodeURIComponent(trimmedPrompt)}`
@@ -342,19 +343,21 @@ export function ProjectPage({ client }: ProjectPageProps) {
               </button>
 
               <div className="project-page__quick-actions">
+                {chatModeOffered() && (
+                  <Link
+                    className="primary-button"
+                    to={`/projects/${encodeURIComponent(projectId)}/new?mode=chat`}
+                    data-testid="project-new-chat-button"
+                  >
+                    + Novo Chat
+                  </Link>
+                )}
                 <Link
-                  className="primary-button"
-                  to={`/projects/${encodeURIComponent(projectId)}/new?mode=chat`}
-                  data-testid="project-new-chat-button"
-                >
-                  + Novo Chat
-                </Link>
-                <Link
-                  className="ghost-button"
+                  className={chatModeOffered() ? 'ghost-button' : 'primary-button'}
                   to={`/projects/${encodeURIComponent(projectId)}/new?mode=code`}
                   data-testid="project-new-code-button"
                 >
-                  &gt;_ Novo Code
+                  {chatModeOffered() ? '>_ Novo Code' : '+ Nova conversa'}
                 </Link>
               </div>
             </div>
@@ -442,17 +445,19 @@ export function ProjectPage({ client }: ProjectPageProps) {
                             />
                           </svg>
                         </button>
-                        <select
-                          className="project-dashboard__composer-mode"
-                          data-testid="project-composer-mode"
-                          aria-label="Modo da conversa"
-                          value={composerMode}
-                          onChange={(e) => setComposerMode(e.target.value as ProjectComposerMode)}
-                        >
-                          <option value="auto">Automático</option>
-                          <option value="chat">Chat</option>
-                          <option value="code">Code</option>
-                        </select>
+                        {chatModeOffered() && (
+                          <select
+                            className="project-dashboard__composer-mode"
+                            data-testid="project-composer-mode"
+                            aria-label="Modo da conversa"
+                            value={composerMode}
+                            onChange={(e) => setComposerMode(e.target.value as ProjectComposerMode)}
+                          >
+                            <option value="auto">Automático</option>
+                            <option value="chat">Chat</option>
+                            <option value="code">Code</option>
+                          </select>
+                        )}
                       </div>
 
                       <div className="project-dashboard__composer-right">

@@ -5,6 +5,7 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: 'jsdom',
+    env: { VITE_ORIN_CHAT_MODE: 'on' },
     setupFiles: ['./tests/setup.ts'],
     css: true,
     testTimeout: 15_000,

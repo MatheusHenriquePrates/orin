@@ -7,6 +7,7 @@ import { isPulseOrFriendMode, listConversations, type Conversation, type Convers
 import { createProject, listProjectSidebar, type ProjectSidebarItem } from '../../api/projects'
 import { inspectNewWorkspaceFolder } from '../../api/workspace'
 import { useTheme } from '../../app/ThemeContext'
+import { chatModeOffered } from '../../app/chatMode'
 import { useUserPreferences } from '../../app/UserPreferencesContext'
 import { Brand } from '../../components/Brand'
 import { PulseAvatar, resolvePulseAvatarIdentity } from '../../components/PulseAvatar'
@@ -465,7 +466,7 @@ export function WorkspaceNavigation({
       onNewConversation()
       return
     }
-    navigate('/?mode=chat')
+    navigate(chatModeOffered() ? '/?mode=chat' : '/?mode=code')
   }, [navigate, onNewConversation])
 
   const handleNewCode = useCallback(() => {
@@ -605,16 +606,18 @@ export function WorkspaceNavigation({
             <span className="project-navigation__new-conversation-plus" aria-hidden="true">+</span>
             <span className="project-navigation__rail-hide">{t('common.nav.newChat')}</span>
           </button>
-          <button
-            type="button"
-            data-testid="sidebar-new-code"
-            onClick={handleNewCode}
-            title={t('common.nav.newCode')}
-            className={isDeveloperMode ? 'orin-glass-pill project-navigation__new-code-btn' : 'visually-hidden'}
-          >
-            <span className="project-navigation__new-code-icon" aria-hidden="true">&gt;_</span>
-            <span className="project-navigation__rail-hide">{t('common.nav.newCode')}</span>
-          </button>
+          {chatModeOffered() && (
+            <button
+              type="button"
+              data-testid="sidebar-new-code"
+              onClick={handleNewCode}
+              title={t('common.nav.newCode')}
+              className={isDeveloperMode ? 'orin-glass-pill project-navigation__new-code-btn' : 'visually-hidden'}
+            >
+              <span className="project-navigation__new-code-icon" aria-hidden="true">&gt;_</span>
+              <span className="project-navigation__rail-hide">{t('common.nav.newCode')}</span>
+            </button>
+          )}
         </div>
 
         <div className="project-navigation__primary-nav" role="group" aria-label={t('common.nav.home')}>

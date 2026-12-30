@@ -45,6 +45,7 @@ import { PinnedSessionTabs } from '../features/sessions/PinnedSessionTabs'
 import { notifyConversationsUpdated, updateSessionState } from '../features/sessions/sessionStore'
 import { PreferencesModal } from '../features/settings/PreferencesModal'
 import { useTheme } from './ThemeContext'
+import { chatModeOffered } from './chatMode'
 
 // Brand identity (<Brand />) is hosted inside WorkspaceNavigation header.
 
@@ -120,7 +121,7 @@ export function Home({ client, bootstrap }: HomeProps) {
   const { clearDraft } = useComposerDraft(newSessionDraftKey(projectId), message, setMessage, {
     skipRestore: requestedPromptParam !== null,
   })
-  const [codeMode, setCodeMode] = useState<ConversationMode>(() => (requestedModeParam === 'code' ? 'code' : 'chat'))
+  const [codeMode, setCodeMode] = useState<ConversationMode>(() => (requestedModeParam === 'code' || !chatModeOffered() ? 'code' : 'chat'))
   const [serverPermissionMode, setServerPermissionMode] = useState<CodePermissionMode>('ask_permissions')
   const [codePermissionMode, setCodePermissionMode] = useState<CodePermissionMode>('ask_permissions')
   const userChangedPermissionRef = useRef(false)
@@ -183,7 +184,7 @@ export function Home({ client, bootstrap }: HomeProps) {
     if (requestedModeParam === 'code') {
       setCodeMode('code')
     } else if (requestedModeParam === 'chat') {
-      setCodeMode('chat')
+      setCodeMode(chatModeOffered() ? 'chat' : 'code')
     }
   }
 
@@ -492,7 +493,7 @@ export function Home({ client, bootstrap }: HomeProps) {
         ? {
             headerLeft: homeHeaderLeft,
             backdrop: homeBackdrop,
-            onNewConversation: () => resetDraftForMode('chat'),
+            onNewConversation: () => resetDraftForMode(chatModeOffered() ? 'chat' : 'code'),
             onNewCodeConversation: () => resetDraftForMode('code'),
             onStartVoice: startVoiceFromHome,
             voiceButtonTestId: 'home-voice-cta',
@@ -551,7 +552,7 @@ export function Home({ client, bootstrap }: HomeProps) {
           <WorkspaceNavigation
             client={apiClient}
             onChatsChange={setChats}
-            onNewConversation={() => resetDraftForMode('chat')}
+            onNewConversation={() => resetDraftForMode(chatModeOffered() ? 'chat' : 'code')}
             onNewCodeConversation={() => resetDraftForMode('code')}
             onOpenPreferences={() => setPreferencesOpen(true)}
           />
@@ -630,10 +631,11 @@ export function Home({ client, bootstrap }: HomeProps) {
             onCodeModeChange={(next) => selectMode(next === 'code' ? 'code' : 'chat')}
             codePermissionMode={codePermissionMode}
             onCodePermissionModeChange={changeCodePermissionMode}
-            modeSwitch={{
+            hideCodeModeToggle={!chatModeOffered()}
+            modeSwitch={chatModeOffered() ? {
               mode: codeMode === 'code' ? 'code' : 'chat',
               onModeChange: (next) => selectMode(next),
-            }}
+            } : undefined}
             effortControl={{
               supportedEfforts: selectedModel?.supported_efforts ?? [],
               defaultEffort: selectedModel?.default_effort ?? null,
