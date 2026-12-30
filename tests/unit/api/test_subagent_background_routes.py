@@ -71,7 +71,8 @@ def _setup_api(tmp_path: Path):
     return engine, store, chat_app, ws_root, TestClient(app)
 
 
-def test_subagents_mode_get_put_release_and_isolation(tmp_path: Path) -> None:
+def test_subagents_mode_get_put_release_and_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ORIN_DEFAULT_SUBAGENT_MODE", raising=False)
     engine, _store, chat_app, _ws_root, client = _setup_api(tmp_path)
     try:
         c1 = chat_app.create(
@@ -91,6 +92,7 @@ def test_subagents_mode_get_put_release_and_isolation(tmp_path: Path) -> None:
             "conversation_id",
             "mode",
             "default_mode",
+            "locked",
             "has_active_wait",
             "running_subagents",
             "stalled_subagents",

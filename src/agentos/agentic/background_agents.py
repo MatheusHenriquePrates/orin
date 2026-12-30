@@ -157,6 +157,9 @@ class BackgroundAgentEntry:
     last_activity_at: float = -1.0
     watchdog_alert_count: int = 0
     last_watchdog_alert_at: float | None = None
+    # Whether this subagent belongs to a verified full-autonomy conversation wave (person turn or follow-up wave,
+    # never Pulse, pipeline step, or Orin PC linked) so subsequent wakes keep full_autonomy for ordinary tools.
+    session_full_autonomy: bool = field(default=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.last_activity_at < 0.0:
