@@ -293,7 +293,7 @@ describe('ChatLiveStatusBar', () => {
     expect(screen.getByTestId('chat-live-status-detail')).toHaveTextContent(
       '1 subagente ainda trabalhando, o resultado fica guardado até você responder',
     )
-    expect(screen.getByTestId('chat-live-status-subagents')).toHaveTextContent('1 subagente')
+    expect(screen.getByTestId('chat-live-status-subagents')).toHaveTextContent('1 em 2º plano')
 
     act(() => {
       setRunningSubagentIds('conv-status-1', ['agent:conv-status-1:sub-1', 'agent:conv-status-1:sub-2'])
@@ -314,6 +314,20 @@ describe('ChatLiveStatusBar', () => {
     expect(screen.getByTestId('chat-live-status-title')).toHaveTextContent('Sua vez')
     expect(screen.getByTestId('chat-live-status-detail')).toHaveTextContent(
       '2 subagentes ainda trabalhando, o resultado fica guardado até você responder',
+    )
+    expect(screen.getByTestId('chat-live-status-subagents')).toHaveTextContent('2 em 2º plano')
+
+    rerender(
+      <ChatLiveStatusBar
+        conversationId="conv-status-1"
+        conversation={makeConversation({ state: 'completed' })}
+        activeTurn={null}
+        running={false}
+        stopping={false}
+        mode="idle"
+        events={[]}
+        subagentDisplayMode="inline"
+      />,
     )
     expect(screen.getByTestId('chat-live-status-subagents')).toHaveTextContent('2 subagentes')
   })
