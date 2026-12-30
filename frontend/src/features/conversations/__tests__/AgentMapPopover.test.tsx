@@ -1758,4 +1758,354 @@ describe('AgentMapPopover & Composer integration', () => {
       vi.useRealTimers()
     }
   })
+
+  it('caps popover maxHeight to the free space below .canvas-stage/.chat__body when the button is near the top and updates via ResizeObserver', async () => {
+    const user = userEvent.setup()
+    const { fetchImpl } = makeAgentMapFetch()
+    const client = new ApiClient({ baseUrl: 'http://127.0.0.1:49200', fetchImpl })
+
+    const makeRect = (top: number, height: number, left = 100, width = 760): DOMRect =>
+      ({
+        top,
+        bottom: top + height,
+        left,
+        right: left + width,
+        width,
+        height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect
+
+    type RoCallback = ConstructorParameters<typeof ResizeObserver>[0]
+    const resizeCallbacks: RoCallback[] = []
+    const observedTargets: Element[] = []
+    const disconnectSpy = vi.fn()
+    const originalResizeObserver = globalThis.ResizeObserver
+
+    class MockResizeObserver implements ResizeObserver {
+      constructor(cb: RoCallback) {
+        resizeCallbacks.push(cb)
+      }
+      observe(target: Element) {
+        observedTargets.push(target)
+      }
+      unobserve() {}
+      disconnect() {
+        disconnectSpy()
+      }
+    }
+
+    globalThis.ResizeObserver = MockResizeObserver
+
+    try {
+      const { container } = render(
+        <div className="workspace-shell__canvas">
+          <header className="canvas-header" />
+          <div className="canvas-pinned-bar" />
+          <div className="canvas-stage" data-testid="test-canvas-stage">
+            <main className="chat">
+              <div className="chat__body" data-testid="test-chat-body" />
+              <footer className="chat__foot">
+                <form className="composer" data-testid="test-composer">
+                  <AgentMapPopover
+                    client={client}
+                    conversationId="conv_1"
+                    conversationTitle="Freela Editora"
+                    mainModelId="gemini-4-neon-xhigh"
+                  />
+                </form>
+              </footer>
+            </main>
+          </div>
+        </div>,
+      )
+
+      const stageEl = screen.getByTestId('test-canvas-stage')
+      const bodyEl = screen.getByTestId('test-chat-body')
+      const composerEl = screen.getByTestId('test-composer')
+      const anchorEl = container.querySelector('.agent-map-anchor') as HTMLElement
+
+      // Top boundary at 90px (header 52px + pinned tabs 38px); button pushed up to 320px.
+      // Free space = 320 - 10 (gap) - 90 (top boundary) - 8 (clearance) = 212px.
+      let buttonTop = 320
+      vi.spyOn(stageEl, 'getBoundingClientRect').mockImplementation(() => makeRect(90, 610, 0, 1200))
+      vi.spyOn(bodyEl, 'getBoundingClientRect').mockImplementation(() => makeRect(90, 210, 0, 1200))
+      vi.spyOn(composerEl, 'getBoundingClientRect').mockImplementation(() => makeRect(300, 400, 100, 760))
+      vi.spyOn(anchorEl, 'getBoundingClientRect').mockImplementation(() => makeRect(buttonTop, 28, 220, 96))
+
+      await user.click(screen.getByTestId('agent-map-trigger'))
+      const popover = await screen.findByTestId('agent-map-popover')
+      expect(popover.style.maxHeight).toBe('212px')
+      expect(observedTargets).toContain(composerEl)
+
+      // Composer grows further (e.g. pasted screenshot) -> button moves up to 240px:
+      // available = 240 - 10 - 90 - 8 = 132px -> clamped to usable minimum 160px.
+      buttonTop = 240
+      for (const cb of resizeCallbacks) cb([], {} as ResizeObserver)
+      expect(popover.style.maxHeight).toBe('160px')
+
+      // Tall viewport with plenty of room -> capped at 680px ceiling.
+      buttonTop = 920
+      for (const cb of resizeCallbacks) cb([], {} as ResizeObserver)
+      expect(popover.style.maxHeight).toBe('680px')
+
+      // Closing the popover disconnects the ResizeObserver.
+      await user.click(screen.getByRole('button', { name: 'Fechar mapa de agentes' }))
+      expect(disconnectSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
+  })
+
+  it('prefers task title over agent role (run.description -> latest agent.message_sent label -> latest message -> role) and hides redundant type badges', async () => {
+    const user = userEvent.setup()
+    const rawSha256 = 'a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0'
+    const roleCopy = 'Executor de trabalho pesado no Antigravity (Gemini 4 Neon XHigh)'
+    const auditorRoleCopy = 'Revisor somente leitura focado em regressões e segurança'
+
+    const fetchImpl = vi.fn<typeof fetch>((input) => {
+      const url = String(input)
+      if (url.endsWith('/overview')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              conversation_id: 'conv_task_title',
+              title: 'Auditoria do Mapa',
+              state: 'running',
+              provider: 'google-antigravity',
+              model_id: 'gemini-4-neon-xhigh',
+              token_usage: { input_tokens: 500, output_tokens: 200, total_tokens: 700 },
+              agents: [
+                {
+                  agent_id: 'main',
+                  name: 'Main',
+                  role: 'main',
+                  parent_agent_id: null,
+                  provider: 'google-antigravity',
+                  model_id: 'gemini-4-neon-xhigh',
+                  state: 'running',
+                  token_usage: { input_tokens: 500, output_tokens: 200, total_tokens: 700 },
+                },
+                {
+                  agent_id: 'sub_desc',
+                  name: 'executor-antigravity',
+                  role: roleCopy,
+                  parent_agent_id: 'main',
+                  provider: 'google-antigravity',
+                  model_id: 'gemini-4-neon-xhigh',
+                  state: 'running',
+                  token_usage: { input_tokens: 100, output_tokens: 50, total_tokens: 150 },
+                },
+                {
+                  agent_id: 'sub_label',
+                  name: 'executor-antigravity-2',
+                  role: roleCopy,
+                  parent_agent_id: 'main',
+                  provider: 'google-antigravity',
+                  model_id: 'gemini-4-neon-xhigh',
+                  state: 'running',
+                  token_usage: { input_tokens: 100, output_tokens: 50, total_tokens: 150 },
+                },
+                {
+                  agent_id: 'sub_msg',
+                  name: 'executor-antigravity-3',
+                  role: roleCopy,
+                  parent_agent_id: 'main',
+                  provider: 'google-antigravity',
+                  model_id: 'gemini-4-neon-xhigh',
+                  state: 'running',
+                  token_usage: { input_tokens: 100, output_tokens: 50, total_tokens: 150 },
+                },
+                {
+                  agent_id: 'sub_role_only',
+                  name: 'Auditor',
+                  role: auditorRoleCopy,
+                  parent_agent_id: 'main',
+                  provider: 'google-antigravity',
+                  model_id: 'gemini-4-neon-xhigh',
+                  state: 'running',
+                  token_usage: { input_tokens: 100, output_tokens: 50, total_tokens: 150 },
+                },
+              ],
+              tools: [],
+              messages: [
+                {
+                  event_id: 'm_label',
+                  from_agent_id: 'main',
+                  to_agent_id: 'sub_label',
+                  preview: 'REGRAS: PROIBIDO chamar subagentes — mensagem longa crua',
+                  occurred_at: '2026-12-30T10:00:00Z',
+                },
+                {
+                  event_id: 'm_msg',
+                  from_agent_id: 'main',
+                  to_agent_id: 'sub_msg',
+                  preview: 'Validar contratos de tema na pasta frontend',
+                  occurred_at: '2026-12-30T10:00:05Z',
+                },
+              ],
+              errors: [],
+              turns: [{ turn_id: 't_now', state: 'running', created_at: '2026-12-30T10:00:00Z' }],
+              activity_count: 6,
+              duration_seconds: 30,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+      }
+
+      if (url.endsWith('/agent-runs')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              conversation_id: 'conv_task_title',
+              runs: [
+                {
+                  agent_id: 'sub_desc',
+                  turn_id: 't_now',
+                  parent_agent_id: 'main',
+                  name: 'executor-antigravity',
+                  subagent_type: 'executor-antigravity',
+                  state: 'running',
+                  health: 'healthy',
+                  description: 'Corrigir os 7 bloqueadores da auditoria no backend',
+                  task_digest: rawSha256,
+                  tool_calls: 3,
+                  created_at: '2026-12-30T10:00:00Z',
+                },
+                {
+                  agent_id: 'sub_label',
+                  turn_id: 't_now',
+                  parent_agent_id: 'main',
+                  name: 'executor-antigravity-2',
+                  subagent_type: 'executor-antigravity',
+                  state: 'running',
+                  health: 'healthy',
+                  description: null,
+                  task_digest: rawSha256,
+                  tool_calls: 2,
+                  created_at: '2026-12-30T10:00:01Z',
+                },
+                {
+                  agent_id: 'sub_msg',
+                  turn_id: 't_now',
+                  parent_agent_id: 'main',
+                  name: 'executor-antigravity-3',
+                  subagent_type: 'executor-antigravity',
+                  state: 'running',
+                  health: 'healthy',
+                  description: null,
+                  task_digest: rawSha256,
+                  tool_calls: 1,
+                  created_at: '2026-12-30T10:00:02Z',
+                },
+                {
+                  agent_id: 'sub_role_only',
+                  turn_id: 't_now',
+                  parent_agent_id: 'main',
+                  name: 'Auditor',
+                  subagent_type: 'revisor-antigravity',
+                  state: 'running',
+                  health: 'healthy',
+                  description: null,
+                  task_digest: rawSha256,
+                  tool_calls: 1,
+                  created_at: '2026-12-30T10:00:03Z',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+      }
+
+      if (url.endsWith('/background-tasks')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ conversation_id: 'conv_task_title', processes: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
+      }
+
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }))
+    })
+
+    const client = new ApiClient({ baseUrl: 'http://127.0.0.1:49200', fetchImpl })
+    render(
+      <AgentMapPopover
+        client={client}
+        conversationId="conv_task_title"
+        conversationTitle="Auditoria do Mapa"
+        running
+        liveEvents={[
+          {
+            eventId: 'ev_sent_old',
+            cursor: '1',
+            type: 'agent.message_sent',
+            kind: 'agent',
+            state: 'waiting_agent',
+            agentId: 'main',
+            summary: 'Enviou uma tarefa para executor-antigravity-2',
+            payload: {
+              to_agent_id: 'sub_label',
+              label: 'Tarefa anterior substituída',
+              preview: 'Instrução antiga',
+            },
+            occurredAt: '2026-12-30T10:00:01Z',
+          },
+          {
+            eventId: 'ev_sent_latest',
+            cursor: '2',
+            type: 'agent.message_sent',
+            kind: 'agent',
+            state: 'waiting_agent',
+            agentId: 'main',
+            summary: 'Enviou uma tarefa para executor-antigravity-2',
+            payload: {
+              to_agent_id: 'sub_label',
+              label: 'Ajustar altura do mapa de agentes',
+              preview: 'REGRAS: PROIBIDO chamar subagentes — instrução atual',
+            },
+            occurredAt: '2026-12-30T10:00:04Z',
+          },
+        ]}
+      />,
+    )
+
+    await user.click(screen.getByTestId('agent-map-trigger'))
+
+    // Wait until both /agent-runs and /overview have settled into the cards
+    const descCard = await screen.findByTestId('agent-map-node-sub_desc')
+    const labelCard = await screen.findByTestId('agent-map-node-sub_label')
+    const msgCard = await screen.findByTestId('agent-map-node-sub_msg')
+    const roleOnlyCard = await screen.findByTestId('agent-map-node-sub_role_only')
+
+    await waitFor(() => {
+      expect(msgCard).toHaveTextContent('Validar contratos de tema na pasta frontend')
+      expect(roleOnlyCard).toHaveTextContent(auditorRoleCopy)
+    })
+
+    // 1. run.description beats overview role; identical name/type hides the type pill
+    expect(descCard).toHaveTextContent('Corrigir os 7 bloqueadores da auditoria no backend')
+    expect(descCard).not.toHaveTextContent(roleCopy)
+    expect(descCard.querySelector('.agent-map-badge')).toBeNull()
+
+    // 2. latest agent.message_sent payload.label beats message preview, older label, and role; "<type>-2" hides pill
+    expect(labelCard).toHaveTextContent('Ajustar altura do mapa de agentes')
+    expect(labelCard).not.toHaveTextContent('Tarefa anterior substituída')
+    expect(labelCard).not.toHaveTextContent('REGRAS: PROIBIDO')
+    expect(labelCard).not.toHaveTextContent(roleCopy)
+    expect(labelCard.querySelector('.agent-map-badge')).toBeNull()
+
+    // 3. start of latest inbound message beats role when neither description nor label exists; "<type>-3" hides pill
+    expect(msgCard).toHaveTextContent('Validar contratos de tema na pasta frontend')
+    expect(msgCard).not.toHaveTextContent(roleCopy)
+    expect(msgCard.querySelector('.agent-map-badge')).toBeNull()
+
+    // 4. role is shown only when nothing else exists; distinct name keeps the type pill visible
+    expect(roleOnlyCard).toHaveTextContent(auditorRoleCopy)
+    expect(roleOnlyCard.querySelector('.agent-map-badge')).toHaveTextContent('revisor-antigravity')
+  })
 })

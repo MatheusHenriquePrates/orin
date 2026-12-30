@@ -6,9 +6,9 @@
 .subagent-inspector {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  flex: 1 1 auto;
   min-height: 0;
-  max-height: min(680px, calc(100vh - 120px));
+  max-height: inherit;
   background: var(--orin-part-popover-bg, var(--orin-surface-3));
   color: var(--orin-part-popover-color, var(--orin-text-primary));
   font-family: var(--orin-font-sans);
@@ -338,6 +338,8 @@
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   padding: 10px 12px;
@@ -399,9 +401,9 @@
 
 .subagent-inspector__stream {
   flex: 1 1 auto;
-  min-height: 180px;
-  max-height: 360px;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 8px;

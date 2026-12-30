@@ -3388,6 +3388,31 @@ class TurnSession:
             "resume one of them instead.]"
         )
 
+    def _last_run_target(
+        self,
+        agent_id: str,
+        record: Mapping[str, object] | None,
+    ) -> tuple[str | None, str | None]:
+        """Return ``(provider, model_id)`` from the latest ``agent_runs`` row, falling back to ``record``."""
+        prior_provider: str | None = None
+        prior_model: str | None = None
+        recorder = self._agent_run_recorder()
+        if recorder is not None:
+            try:
+                prior_run = recorder.get(str(agent_id))
+            except Exception:  # noqa: BLE001 - lookup failure falls back cleanly
+                logger.debug("could not read prior agent_run for %s", agent_id, exc_info=True)
+                prior_run = None
+            if prior_run is not None:
+                prior_provider = str(prior_run.provider or "").strip() or None
+                prior_model = str(prior_run.model_id or "").strip() or None
+        if record is not None:
+            if not prior_provider:
+                prior_provider = str(record.get("provider") or "").strip() or None
+            if not prior_model:
+                prior_model = str(record.get("model_id") or "").strip() or None
+        return prior_provider, prior_model
+
     def _find_subagent_record_by_id(self, agent_id: str) -> dict[str, object] | None:
         with self._subagent_lock:
             cached = self._subagent_records.get(agent_id)
@@ -3754,7 +3779,12 @@ class TurnSession:
         resolved_explicit: str | None = None
         pinned = self._pinned_models(builtin_spec)
         pinned_choice: tuple[str, tuple[str, ...]] | None = None
-        from .child_routing import ChildTarget, check_child_quota, resolve_child_target
+        from .child_routing import (
+            ChildTarget,
+            check_child_quota,
+            resolve_child_target,
+            resolve_resumed_child_target,
+        )
 
         ephemeral_target: ChildTarget | None = None
         parent_provider = str(self.turn.get("provider") or "").strip()
@@ -3825,7 +3855,7 @@ class TurnSession:
             if isinstance(choice, ToolOutcome):
                 return choice
             pinned_choice, resolved_explicit = choice, choice[0]
-        elif explicit_model and pinned is None:
+        elif explicit_model and not explicit_provider and pinned is None and not resumed_agent_id:
             target = resolve_child_target(
                 None,
                 explicit_model,
@@ -3987,8 +4017,31 @@ class TurnSession:
                     return target
                 ephemeral_target = target
                 resolved_explicit = target.model_id
+        if explicit_model and not explicit_provider and resumed_agent_id and pinned is None and resolved_explicit is None:
+            target = resolve_child_target(
+                None,
+                explicit_model,
+                parent_provider,
+                routing_favorites,
+                None,
+                None,
+                effort=requested_effort,
+                parent_model_id=self._current_model_id(),
+                agent_name=clean,
+                allowed_hint=self._allowed_child_models_hint(),
+                model_resolver=self._resolve_child_model,
+                current_model_allowed=lambda mid, allow_curr: self._child_model_allowed(mid, allow_current=allow_curr),
+            )
+            if isinstance(target, ToolOutcome):
+                return target
+            resolved_explicit = target.model_id
         if pinned is not None and pinned_choice is None:
-            choice = self._choose_pinned_model(pinned, explicit_model, str(record.get("model_id") or "").strip() or None, clean)
+            _, previous_pinned_model = (
+                self._last_run_target(str(resumed_agent_id), record)
+                if resumed_agent_id
+                else (None, str(record.get("model_id") or "").strip() or None)
+            )
+            choice = self._choose_pinned_model(pinned, explicit_model, previous_pinned_model, clean)
             if isinstance(choice, ToolOutcome):
                 return choice
             if explicit_provider:
@@ -4006,6 +4059,56 @@ class TurnSession:
             pinned_choice = choice
         child_provider = str(record.get("provider") or self.turn.get("provider") or "")
         current_model_id = self._current_model_id()
+        definition_model_id = self._definition_model(builtin_spec) if builtin_spec is not None else None
+        resumed_model_id: str | None = None
+        resumed_fell_back = False
+        if (
+            resumed_agent_id
+            and pinned is None
+            and ephemeral_target is None
+            and not explicit_provider
+            and not explicit_model
+            and definition_model_id is None
+        ):
+            prior_provider, prior_model = self._last_run_target(str(resumed_agent_id), record)
+            resumed_resolution = resolve_resumed_child_target(
+                prior_provider,
+                prior_model,
+                parent_provider,
+                current_model_id,
+                routing_favorites,
+                quota_service,
+                user_id=user_id,
+                configured_providers=routing_configured,
+                quota_policy_enabled=quota_policy_enabled,
+                quota_block_percent=quota_block_percent,
+                effort=requested_effort,
+                agent_name=clean,
+                allowed_hint=self._allowed_child_models_hint(),
+                model_resolver=self._resolve_child_model,
+                current_model_allowed=lambda mid, allow_curr: self._child_model_allowed(mid, allow_current=allow_curr),
+                agent_model_authorizer=getattr(self, "_agent_model_authorizer", None),
+            )
+            if resumed_resolution.refusal is not None:
+                return resumed_resolution.refusal
+            if resumed_resolution.ephemeral_target is not None:
+                ephemeral_target = resumed_resolution.ephemeral_target
+            elif resumed_resolution.same_provider_model_id is not None:
+                resumed_model_id = resumed_resolution.same_provider_model_id
+            elif resumed_resolution.fell_back:
+                resumed_fell_back = True
+                logger.warning(
+                    "Resumed subagent %s (%s) previous target %r/%r is no longer available or authorized (%s); "
+                    "falling back to current provider/model %r/%r.",
+                    clean,
+                    resumed_agent_id,
+                    prior_provider or parent_provider,
+                    prior_model,
+                    resumed_resolution.fallback_reason or "UNAVAILABLE",
+                    parent_provider,
+                    current_model_id,
+                )
+
         if pinned is not None and pinned_choice is not None:
             # A pinned agent: its own provider and models only, already authorized by the choice above.
             child_provider, child_model_id = pinned.provider, pinned_choice[0]
@@ -4013,8 +4116,20 @@ class TurnSession:
             child_provider = ephemeral_target.provider
             child_model_id = ephemeral_target.model_id or current_model_id
             record["provider"] = child_provider
+        elif explicit_model and not explicit_provider:
+            child_provider = parent_provider or child_provider
+            child_model_id = resolved_explicit or current_model_id
+            record["provider"] = child_provider
+        elif resumed_model_id is not None:
+            child_provider = parent_provider or child_provider
+            child_model_id = resumed_model_id
+            record["provider"] = child_provider
+        elif resumed_fell_back:
+            child_provider = parent_provider or child_provider
+            child_model_id = current_model_id
+            record["provider"] = child_provider
         elif builtin_spec is not None:
-            child_model_id = resolved_explicit or self._definition_model(builtin_spec) or current_model_id
+            child_model_id = resolved_explicit or definition_model_id or current_model_id
         else:
             raw_record_model = str(record.get("model_id") or "").strip()
             child_model_id = resolved_explicit or (self._resolve_child_model(raw_record_model) if raw_record_model else current_model_id) or raw_record_model

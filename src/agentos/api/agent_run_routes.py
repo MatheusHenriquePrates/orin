@@ -1,8 +1,9 @@
 """HTTP routes for durable subagent runs listing and manual resumption (WS-B4, B-RF4)."""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+import json
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -15,9 +16,90 @@ from agentos.agentic.agent_run_persistence import AgentRunRecorder, default_agen
 from agentos.agentic.background_agents import BACKGROUND_AGENTS
 from agentos.agentic.background_watchdog import UNKNOWN_TOOL, compute_subagent_health
 from agentos.persistence.postgres.agent_runs import AgentRunRecord, AgentRunStore
-from agentos.persistence.postgres.schema import conversation_agents, conversations
+from agentos.persistence.postgres.schema import (
+    conversation_activity_events,
+    conversation_agents,
+    conversations,
+)
 
 from .security import AuthenticatedPrincipal
+
+
+def _decode_payload(raw: Any) -> dict[str, Any] | None:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+    return None
+
+
+def _latest_task_labels_for_conversation(
+    conn: Any,
+    conversation_id: str,
+    target_agent_ids: set[str],
+    names_by_id: Mapping[str, str | None],
+) -> dict[str, str]:
+    """Resolve the latest task label sent to each subagent in one indexed query.
+
+    Uses ``ix_conversation_activity_conv_type_id (conversation_id, event_type, id)``
+    with reverse index scan and stops early once every requested ``agent_id`` matches
+    via ``payload.to_agent_id``. Falls back to matching by recipient name only for
+    events that omit ``to_agent_id`` and only for agents still unresolved by ID.
+    """
+    if not target_agent_ids:
+        return {}
+
+    stmt = (
+        select(conversation_activity_events.c.payload)
+        .where(
+            conversation_activity_events.c.conversation_id == str(conversation_id),
+            conversation_activity_events.c.event_type == "agent.message_sent",
+        )
+        .order_by(conversation_activity_events.c.id.desc())
+    )
+    labels_by_id: dict[str, str] = {}
+    labels_by_name: dict[str, str] = {}
+    result = conn.execute(stmt)
+    try:
+        for (raw_payload,) in result:
+            payload = _decode_payload(raw_payload)
+            if payload is None:
+                continue
+            if payload.get("state") == "injected" or payload.get("control_id"):
+                continue
+            label = str(payload.get("label") or "").strip()
+            if not label:
+                continue
+            recipient_name = str(payload.get("recipient_name") or payload.get("agent_name") or "").strip()
+            if recipient_name and label.lower() == recipient_name.lower():
+                continue
+            to_agent_id = str(payload.get("to_agent_id") or "").strip()
+            if to_agent_id:
+                if to_agent_id in target_agent_ids and to_agent_id not in labels_by_id:
+                    labels_by_id[to_agent_id] = label
+                    if len(labels_by_id) == len(target_agent_ids):
+                        break
+            elif recipient_name:
+                key = recipient_name.lower()
+                if key not in labels_by_name:
+                    labels_by_name[key] = label
+    finally:
+        result.close()
+
+    if labels_by_name and len(labels_by_id) < len(target_agent_ids):
+        for aid in target_agent_ids:
+            if aid in labels_by_id:
+                continue
+            raw_name = names_by_id.get(aid)
+            name_key = str(raw_name).strip().lower() if raw_name else ""
+            if name_key and name_key in labels_by_name:
+                labels_by_id[aid] = labels_by_name[name_key]
+
+    return labels_by_id
 
 
 def _serialize_run(
@@ -25,6 +107,7 @@ def _serialize_run(
     *,
     live_progress: dict[str, Any] | None = None,
     agent_meta: dict[str, Any] | None = None,
+    task_label: str | None = None,
     engine: Any = None,
 ) -> dict[str, Any]:
     now_wall = datetime.now(UTC)
@@ -72,7 +155,8 @@ def _serialize_run(
         or record.subagent_type
         or record.agent_id
     )
-    description = str(agent_meta.get("role")) if agent_meta and agent_meta.get("role") else None
+    clean_task_label = str(task_label).strip() if isinstance(task_label, str) and task_label.strip() else None
+    description = clean_task_label or (str(agent_meta.get("role")) if agent_meta and agent_meta.get("role") else None)
     last_alert_iso: str | None = None
     if live_entry is not None and live_entry.last_watchdog_alert_at is not None:
         last_alert_iso = datetime.fromtimestamp(live_entry.last_watchdog_alert_at, tz=UTC).isoformat()
@@ -184,6 +268,7 @@ def register_agent_run_routes(
             store = AgentRunStore(engine)
             rows = store.list_for_conversation(conversation_id, user_id=principal.user_id)
             meta_by_id: dict[str, dict[str, Any]] = {}
+            task_labels_by_id: dict[str, str] = {}
             with engine.connect() as conn:
                 ca_rows = conn.execute(
                     select(
@@ -197,8 +282,25 @@ def register_agent_run_routes(
                 ).mappings().all()
                 for ca in ca_rows:
                     meta_by_id[str(ca["agent_id"])] = {"name": ca.get("name"), "role": ca.get("role")}
+                if rows:
+                    target_ids = {item.agent_id for item in rows}
+                    names_by_id = {
+                        aid: (str(meta["name"]) if meta.get("name") else None)
+                        for aid, meta in meta_by_id.items()
+                    }
+                    task_labels_by_id = _latest_task_labels_for_conversation(
+                        conn,
+                        conversation_id,
+                        target_ids,
+                        names_by_id,
+                    )
             serialized = [
-                _serialize_run(item, agent_meta=meta_by_id.get(item.agent_id), engine=engine)
+                _serialize_run(
+                    item,
+                    agent_meta=meta_by_id.get(item.agent_id),
+                    task_label=task_labels_by_id.get(item.agent_id),
+                    engine=engine,
+                )
                 for item in rows
             ]
             return JSONResponse(

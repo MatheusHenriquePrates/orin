@@ -80,12 +80,57 @@ type UnifiedSubagentNode = {
 
 const HEX_HASH_RE = /^(?:sha256:)?[0-9a-f]{32,64}$/i
 const GENERIC_REPLY_SUMMARY_RE = /^recebeu a resposta de\b/i
+const GENERIC_SENT_SUMMARY_RE = /^enviou uma tarefa\b/i
 const RECENT_INACTIVE_CAP = 6
 
 function cleanReadableDescription(value: string | null | undefined): string {
   const trimmed = typeof value === 'string' ? value.trim() : ''
   if (!trimmed || HEX_HASH_RE.test(trimmed)) return ''
   return trimmed
+}
+
+function extractFirstLineSnippet(value: string | null | undefined, maxLen = 160): string {
+  const clean = cleanReadableDescription(value)
+  if (!clean) return ''
+  const collapsed = clean.replace(/\s+/g, ' ').trim()
+  if (collapsed.length <= maxLen) return collapsed
+  return `${collapsed.slice(0, maxLen - 1).trimEnd()}…`
+}
+
+function extractMessageSentTargetId(
+  ev: ConversationActivityEvent,
+  mainAgentIds: ReadonlySet<string>,
+): string | null {
+  const rawTo =
+    ev.payload?.to_agent_id ??
+    ev.payload?.toAgentId ??
+    (ev as { to_agent_id?: unknown; toAgentId?: unknown }).to_agent_id ??
+    (ev as { to_agent_id?: unknown; toAgentId?: unknown }).toAgentId
+  if (typeof rawTo === 'string' && rawTo.trim()) {
+    return rawTo.trim()
+  }
+  if (ev.agentId && !mainAgentIds.has(ev.agentId) && !isMainAgentId(ev.agentId)) {
+    return ev.agentId
+  }
+  return null
+}
+
+function isRedundantTypeBadge(name: string, subagentType: string): boolean {
+  const normType = subagentType.trim().toLowerCase()
+  if (!normType) return true
+  const normName = name.trim().toLowerCase()
+  if (!normName) return false
+  if (normName === normType) return true
+  if (normName.startsWith(`${normType}-`)) {
+    const suffix = normName.slice(normType.length + 1)
+    if (/^\d+$/.test(suffix)) return true
+  }
+  return false
+}
+
+function hasMeasuredRect(rect: DOMRect | null | undefined): rect is DOMRect {
+  if (!rect) return false
+  return rect.width > 0 || rect.height > 0 || rect.top > 0 || rect.bottom > 0
 }
 
 function formatMessageClock(iso: string | null | undefined): string {
@@ -370,6 +415,13 @@ function TreeIcon() {
 
 /** Width of the panel while it inspects a subagent (`.agent-map-popover.is-inspecting`). */
 const WIDEST_PANEL = 820
+/** Gap between trigger top and popover bottom (`bottom: calc(100% + 10px)` in AgentMapPopover.css). */
+const POPOVER_GAP_Y = 10
+/** Breathing room below the top clip boundary of the conversation area. */
+const POPOVER_TOP_CLEARANCE = 8
+/** Usable minimum height and upper ceiling for the popover (and nested inspector). */
+const MIN_PANEL_HEIGHT = 160
+const MAX_PANEL_HEIGHT = 680
 
 export function AgentMapPopover({
   client,
@@ -665,12 +717,6 @@ export function AgentMapPopover({
   const subagents = useMemo<UnifiedSubagentNode[]>(() => {
     const byId = new Map<string, UnifiedSubagentNode>()
     const overviewAgents = overview?.agents ?? []
-    const latestInboundPreview = new Map<string, string>()
-    for (const msg of overview?.messages ?? []) {
-      if (!msg?.to_agent_id) continue
-      const cleanPreview = cleanReadableDescription(msg.preview)
-      if (cleanPreview) latestInboundPreview.set(msg.to_agent_id, cleanPreview)
-    }
 
     const mainAgentIds = new Set<string>(
       overviewAgents
@@ -685,6 +731,66 @@ export function AgentMapPopover({
         .map((a) => a.agent_id),
     )
 
+    // Track task text candidates separately so role copy from overview never overrides the actual task.
+    // Precedence: run.description -> latest agent.message_sent label -> start of latest inbound message
+    // (or non-hash run.task_digest / non-generic live summary) -> overview role only as last resort.
+    const runDescriptionByAgent = new Map<string, string>()
+    const runTaskDigestByAgent = new Map<string, string>()
+    const latestSentLabelByAgent = new Map<string, string>()
+    const latestSentMessageByAgent = new Map<string, { text: string; ts: number }>()
+    const latestInboundPreviewByAgent = new Map<string, { text: string; ts: number }>()
+    const latestLiveSummaryByAgent = new Map<string, string>()
+    const roleDescByAgent = new Map<string, string>()
+
+    for (const msg of overview?.messages ?? []) {
+      if (!msg?.to_agent_id) continue
+      const cleanPreview = extractFirstLineSnippet(msg.preview)
+      if (!cleanPreview) continue
+      const ts = msg.occurred_at ? parseServerTime(msg.occurred_at) : 0
+      const prev = latestInboundPreviewByAgent.get(msg.to_agent_id)
+      if (!prev || ts >= prev.ts) {
+        latestInboundPreviewByAgent.set(msg.to_agent_id, { text: cleanPreview, ts })
+      }
+    }
+
+    for (const ev of liveEvents) {
+      const isMessageSent = ev.type === 'agent.message_sent' || ev.type === 'AGENT_MESSAGE_SENT'
+      if (isMessageSent) {
+        const targetId = extractMessageSentTargetId(ev, mainAgentIds)
+        if (targetId && !mainAgentIds.has(targetId) && !isMainAgentId(targetId)) {
+          const sentLabel =
+            cleanReadableDescription(typeof ev.payload?.label === 'string' ? ev.payload.label : '') ||
+            cleanReadableDescription(ev.label)
+          if (sentLabel) {
+            latestSentLabelByAgent.set(targetId, sentLabel)
+          }
+          const sentMessage =
+            extractFirstLineSnippet(typeof ev.payload?.preview === 'string' ? ev.payload.preview : '') ||
+            extractFirstLineSnippet(typeof ev.payload?.message === 'string' ? ev.payload.message : '') ||
+            extractFirstLineSnippet(ev.content)
+          if (sentMessage) {
+            const ts = ev.occurredAt ? parseServerTime(ev.occurredAt) : 0
+            const prev = latestSentMessageByAgent.get(targetId)
+            if (!prev || ts >= prev.ts) {
+              latestSentMessageByAgent.set(targetId, { text: sentMessage, ts })
+            }
+          }
+        }
+      }
+
+      const aid = ev.agentId
+      if (aid && !mainAgentIds.has(aid) && !isMainAgentId(aid)) {
+        const summaryClean = cleanReadableDescription(ev.summary)
+        if (
+          summaryClean &&
+          !GENERIC_SENT_SUMMARY_RE.test(summaryClean) &&
+          !GENERIC_REPLY_SUMMARY_RE.test(summaryClean)
+        ) {
+          latestLiveSummaryByAgent.set(aid, summaryClean)
+        }
+      }
+    }
+
     for (const agent of overviewAgents) {
       if (mainAgentIds.has(agent.agent_id) || isMainAgentId(agent.agent_id)) continue
       const toolCount = (overview?.tools ?? [])
@@ -694,6 +800,9 @@ export function AgentMapPopover({
         agent.role && agent.role !== 'general' && agent.role !== 'subagent'
           ? cleanReadableDescription(agent.role)
           : ''
+      if (roleDesc) {
+        roleDescByAgent.set(agent.agent_id, roleDesc)
+      }
       const derivedHealth = deriveHealth(undefined, agent.state, false)
       byId.set(agent.agent_id, {
         agentId: agent.agent_id,
@@ -713,7 +822,7 @@ export function AgentMapPopover({
         stalled: derivedHealth === 'stalled',
         idleSeconds: null,
         isRunning: isStateRunning(agent.state) || derivedHealth === 'stalled',
-        taskDigest: latestInboundPreview.get(agent.agent_id) || roleDesc,
+        taskDigest: '',
         currentTool: null,
         toolCalls: toolCount,
         elapsedSeconds: null,
@@ -736,12 +845,14 @@ export function AgentMapPopover({
         !isMainAgentId(run.parent_agent_id)
           ? run.parent_agent_id
           : null
-      const readableDigest =
-        cleanReadableDescription(run.description) ||
-        cleanReadableDescription(run.task_digest) ||
-        latestInboundPreview.get(run.agent_id) ||
-        cleanReadableDescription(existing?.taskDigest) ||
-        ''
+      const runDescription = cleanReadableDescription(run.description)
+      if (runDescription) {
+        runDescriptionByAgent.set(run.agent_id, runDescription)
+      }
+      const runDigest = cleanReadableDescription(run.task_digest)
+      if (runDigest) {
+        runTaskDigestByAgent.set(run.agent_id, runDigest)
+      }
       const resolvedState = run.state || existing?.state || 'idle'
       const resolvedHealth = deriveHealth(run.health, resolvedState, run.stalled)
       const resolvedStalled = !isTerminalState(resolvedState) && (resolvedHealth === 'stalled' || run.stalled === true)
@@ -763,7 +874,7 @@ export function AgentMapPopover({
         stalled: resolvedStalled,
         idleSeconds: run.idle_seconds ?? existing?.idleSeconds ?? null,
         isRunning: isStateRunning(resolvedState) || resolvedStalled,
-        taskDigest: readableDigest,
+        taskDigest: '',
         currentTool: run.current_tool ?? existing?.currentTool ?? null,
         toolCalls: Math.max(run.tool_calls || 0, existing?.toolCalls || 0),
         elapsedSeconds: run.elapsed_seconds ?? existing?.elapsedSeconds ?? null,
@@ -803,10 +914,7 @@ export function AgentMapPopover({
         stalled: existing?.stalled ?? nextHealth === 'stalled',
         idleSeconds: existing?.idleSeconds ?? null,
         isRunning: existing ? existing.isRunning : isStateRunning(nextState),
-        taskDigest:
-          cleanReadableDescription(existing?.taskDigest) ||
-          cleanReadableDescription(ev.summary) ||
-          '',
+        taskDigest: '',
         currentTool: existing?.currentTool ?? (isStateRunning(nextState) ? (ev.toolName ?? null) : null),
         toolCalls: existing?.toolCalls ?? 0,
         elapsedSeconds: existing?.elapsedSeconds ?? null,
@@ -818,6 +926,23 @@ export function AgentMapPopover({
         lastWatchdogAlertAt: existing?.lastWatchdogAlertAt ?? null,
         depth: 0,
       })
+    }
+
+    for (const [aid, node] of byId.entries()) {
+      const sentMsg = latestSentMessageByAgent.get(aid)
+      const ovMsg = latestInboundPreviewByAgent.get(aid)
+      const latestMessageStart =
+        sentMsg && ovMsg
+          ? (sentMsg.ts >= ovMsg.ts ? sentMsg.text : ovMsg.text)
+          : (sentMsg?.text || ovMsg?.text || '')
+      node.taskDigest =
+        runDescriptionByAgent.get(aid) ||
+        latestSentLabelByAgent.get(aid) ||
+        latestMessageStart ||
+        runTaskDigestByAgent.get(aid) ||
+        latestLiveSummaryByAgent.get(aid) ||
+        roleDescByAgent.get(aid) ||
+        ''
     }
 
     return orderTreePreOrder(Array.from(byId.values()))
@@ -1172,25 +1297,80 @@ export function AgentMapPopover({
 
   const isInspectingSubagent = Boolean(selectedAgentId && selectedAgentId !== '__main__')
 
-  // The panel opens from a button in the middle of the composer: keep it inside the composer's width, or its right
-  // side is cut and the chat scrolls sideways.
+  // The panel opens from a button in the middle of the composer: keep it inside the composer's width (or its right
+  // side is cut and the chat scrolls sideways) and cap its height to the real free space below the conversation's
+  // top clip boundary (`.canvas-stage` / `.chat` / `.chat > .chat__body`) so it never goes under the pinned tabs bar.
   useLayoutEffect(() => {
     if (!open) return
     const place = () => {
       const panel = panelRef.current
       const anchor = anchorRef.current
       if (!panel || !anchor) return
-      const room = (anchor.closest('.composer') ?? document.documentElement).getBoundingClientRect()
+      const composerEl = anchor.closest('.composer')
+      const room = (composerEl ?? document.documentElement).getBoundingClientRect()
       const button = anchor.getBoundingClientRect()
       // Decided by the widest state, never by the current width: it may still be growing into the inspector.
       const opensToTheRight = room.width === 0 || room.right - button.left >= WIDEST_PANEL
       panel.style.maxWidth = room.width > 0 ? `${room.width}px` : ''
       panel.style.left = opensToTheRight ? '0px' : 'auto'
       panel.style.right = opensToTheRight ? 'auto' : `${button.right - room.right}px`
+
+      if (hasMeasuredRect(button)) {
+        const clipHost = anchor.closest('.canvas-stage, .home__stage, .chat')
+        const chatRoot = anchor.closest('.chat')
+        let chatBody: Element | null = null
+        if (chatRoot) {
+          for (const child of Array.from(chatRoot.children)) {
+            if (child.classList.contains('chat__body')) {
+              chatBody = child
+              break
+            }
+          }
+        }
+
+        let topBoundary = 0
+        const clipRect = clipHost?.getBoundingClientRect()
+        if (hasMeasuredRect(clipRect)) {
+          topBoundary = Math.max(topBoundary, clipRect.top)
+        }
+        const bodyRect = chatBody?.getBoundingClientRect()
+        if (hasMeasuredRect(bodyRect)) {
+          topBoundary = Math.max(topBoundary, bodyRect.top)
+        }
+
+        const availableHeight = Math.floor(
+          button.top - POPOVER_GAP_Y - topBoundary - POPOVER_TOP_CLEARANCE,
+        )
+        const clampedHeight = Math.min(
+          MAX_PANEL_HEIGHT,
+          Math.max(MIN_PANEL_HEIGHT, availableHeight),
+        )
+        panel.style.maxHeight = `${clampedHeight}px`
+      } else {
+        panel.style.maxHeight = ''
+      }
     }
     place()
     window.addEventListener('resize', place)
-    return () => window.removeEventListener('resize', place)
+    let observer: ResizeObserver | null = null
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(place)
+      const anchor = anchorRef.current
+      const composerEl = anchor?.closest('.composer')
+      const chatFootEl = anchor?.closest('.chat__foot')
+      const clipHost = anchor?.closest('.canvas-stage, .home__stage, .chat')
+      const targets = new Set<Element>()
+      if (composerEl) targets.add(composerEl)
+      if (chatFootEl) targets.add(chatFootEl)
+      if (clipHost) targets.add(clipHost)
+      for (const target of targets) {
+        observer.observe(target)
+      }
+    }
+    return () => {
+      window.removeEventListener('resize', place)
+      observer?.disconnect()
+    }
   }, [open])
 
   return (
@@ -1621,7 +1801,9 @@ export function AgentMapPopover({
                                       <div className="agent-map-node-btn__head">
                                         <span className={`agent-map-dot agent-map-dot--${tone}`} aria-hidden="true" />
                                         <span className="agent-map-node-btn__name">{node.name}</span>
-                                        <span className="agent-map-badge">{node.subagentType}</span>
+                                        {!isRedundantTypeBadge(node.name, node.subagentType) && (
+                                          <span className="agent-map-badge">{node.subagentType}</span>
+                                        )}
                                         {statusBadgeLabel && (
                                           <span className={`agent-map-status-pill is-${tone}`}>
                                             {statusBadgeLabel}
