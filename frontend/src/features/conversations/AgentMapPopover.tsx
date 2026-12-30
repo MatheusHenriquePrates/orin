@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { parseServerTime } from '../../lib/serverTime'
 import type { ApiClient } from '../../api/client'
 import {
@@ -368,6 +368,9 @@ function TreeIcon() {
   )
 }
 
+/** Width of the panel while it inspects a subagent (`.agent-map-popover.is-inspecting`). */
+const WIDEST_PANEL = 820
+
 export function AgentMapPopover({
   client,
   conversationId,
@@ -452,6 +455,7 @@ export function AgentMapPopover({
     : ''
 
   const anchorRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
   const mountedRef = useRef(true)
   const activeConversationRef = useRef(conversationId)
   const runsInFlightRef = useRef(false)
@@ -1168,6 +1172,27 @@ export function AgentMapPopover({
 
   const isInspectingSubagent = Boolean(selectedAgentId && selectedAgentId !== '__main__')
 
+  // The panel opens from a button in the middle of the composer: keep it inside the composer's width, or its right
+  // side is cut and the chat scrolls sideways.
+  useLayoutEffect(() => {
+    if (!open) return
+    const place = () => {
+      const panel = panelRef.current
+      const anchor = anchorRef.current
+      if (!panel || !anchor) return
+      const room = (anchor.closest('.composer') ?? document.documentElement).getBoundingClientRect()
+      const button = anchor.getBoundingClientRect()
+      // Decided by the widest state, never by the current width: it may still be growing into the inspector.
+      const opensToTheRight = room.width === 0 || room.right - button.left >= WIDEST_PANEL
+      panel.style.maxWidth = room.width > 0 ? `${room.width}px` : ''
+      panel.style.left = opensToTheRight ? '0px' : 'auto'
+      panel.style.right = opensToTheRight ? 'auto' : `${button.right - room.right}px`
+    }
+    place()
+    window.addEventListener('resize', place)
+    return () => window.removeEventListener('resize', place)
+  }, [open])
+
   return (
     <div className="agent-map-anchor" ref={anchorRef}>
       <button
@@ -1213,6 +1238,7 @@ export function AgentMapPopover({
 
       {open && (
         <div
+          ref={panelRef}
           className={`agent-map-popover${isInspectingSubagent ? ' is-inspecting' : ''}`}
           role="dialog"
           aria-label="Mapa de agentes e tarefas da sessão"

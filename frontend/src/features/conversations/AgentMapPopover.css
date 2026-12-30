@@ -531,20 +531,9 @@
   color: var(--orin-text-muted);
 }
 
-/* Horizontal stem leaving right side of Main card into the vertical bus */
+/* Room between the Main card and the branches; the list draws the line across it, at its own middle */
 .agent-map-htree__stem {
   flex: 0 0 22px;
-  position: relative;
-}
-
-.agent-map-htree__stem::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: var(--orin-border-w);
-  background: var(--orin-border-strong);
 }
 
 .agent-map-htree__branches {
@@ -646,6 +635,7 @@
 
 /* Stacked right-side branch nodes with clean CSS vertical bus + horizontal twigs */
 .agent-map-tree-list {
+  position: relative;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -688,6 +678,16 @@
   left: 0;
   top: 50%;
   width: calc(18px + var(--node-depth, 0) * 18px);
+  height: var(--orin-border-w);
+  background: var(--orin-border-strong);
+}
+
+.agent-map-tree-list::before {
+  content: '';
+  position: absolute;
+  left: -22px;
+  top: 50%;
+  width: 22px;
   height: var(--orin-border-w);
   background: var(--orin-border-strong);
 }
@@ -1383,6 +1383,10 @@
 
   .agent-map-tree-item::after {
     width: 12px;
+  }
+
+  .agent-map-tree-list::before {
+    display: none;
   }
 
   .agent-map-bg-grid {

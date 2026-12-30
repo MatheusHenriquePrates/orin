@@ -270,7 +270,7 @@ function userTurnSubtitle(subCount: number, pendingApprovalCount: number): strin
     return 'Aguardando sua aprovação · confirme a solicitação acima para continuar'
   }
   if (subCount > 0) {
-    return `${subCount} ${subCount === 1 ? 'subagente' : 'subagentes'} ainda trabalhando, o resultado fica guardado até você responder`
+    return `${subCount} ${subCount === 1 ? 'subagente trabalhando' : 'subagentes trabalhando'} por baixo, pode falar comigo`
   }
   return 'Aguardando sua resposta'
 }

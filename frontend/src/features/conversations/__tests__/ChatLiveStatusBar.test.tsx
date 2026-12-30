@@ -291,7 +291,7 @@ describe('ChatLiveStatusBar', () => {
     expect(screen.getByTestId('chat-live-status-bar')).toHaveAttribute('data-status-tone', 'waiting')
     expect(screen.getByTestId('chat-live-status-title')).toHaveTextContent('Sua vez')
     expect(screen.getByTestId('chat-live-status-detail')).toHaveTextContent(
-      '1 subagente ainda trabalhando, o resultado fica guardado até você responder',
+      '1 subagente trabalhando por baixo, pode falar comigo',
     )
     expect(screen.getByTestId('chat-live-status-subagents')).toHaveTextContent('1 em 2º plano')
 
@@ -313,7 +313,7 @@ describe('ChatLiveStatusBar', () => {
     expect(screen.getByTestId('chat-live-status-bar')).toHaveAttribute('data-status-tone', 'waiting')
     expect(screen.getByTestId('chat-live-status-title')).toHaveTextContent('Sua vez')
     expect(screen.getByTestId('chat-live-status-detail')).toHaveTextContent(
-      '2 subagentes ainda trabalhando, o resultado fica guardado até você responder',
+      '2 subagentes trabalhando por baixo, pode falar comigo',
     )
     expect(screen.getByTestId('chat-live-status-subagents')).toHaveTextContent('2 em 2º plano')
 
