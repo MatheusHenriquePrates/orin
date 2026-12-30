@@ -413,6 +413,7 @@ def main():
         env["XDG_DATA_HOME"] = os.path.join(remote_home, ".local", "share")
         env["XDG_CACHE_HOME"] = os.path.join(remote_home, ".cache")
         env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
+        env.setdefault("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
         env["NO_COLOR"] = "1"
         env["TERM"] = "dumb"
         for k in (
@@ -875,4 +876,5 @@ def remote_env_overrides(account: CliAccountRecord) -> Mapping[str, str]:
     return {
         "HOME": remote_home,
         "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
     }

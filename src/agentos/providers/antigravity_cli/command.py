@@ -288,6 +288,9 @@ def quiet_antigravity_profile(
         return None
 
 
+_DISABLE_AUTO_UPDATE_ENV = "AGY_CLI_DISABLE_AUTO_UPDATE"
+
+
 def build_isolated_antigravity_env(
     base: Mapping[str, str] | None = None,
     *,
@@ -354,6 +357,10 @@ def build_isolated_antigravity_env(
                 isolated["NO_PROXY"] = "127.0.0.1,localhost,::1"
                 isolated["no_proxy"] = "127.0.0.1,localhost,::1"
 
+    # agy updates itself in the background, and a new version reached Orin before Orin was tested with it. Only the
+    # processes Orin starts are held; the person's own `agy` keeps updating. agy < 1.6.6 only accepts "true".
+    host_env: Mapping[str, str] = os.environ if base is None else base
+    isolated[_DISABLE_AUTO_UPDATE_ENV] = str(host_env.get(_DISABLE_AUTO_UPDATE_ENV) or "true")
     isolated["NO_COLOR"] = "1"
     isolated["TERM"] = "dumb"
     isolated["PYTHONIOENCODING"] = "utf-8"
