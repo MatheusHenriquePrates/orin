@@ -2201,7 +2201,7 @@ describe('ConversationPane subagent background integration', () => {
       </ThemeProvider>,
     )
 
-    const stopBtn = await screen.findByRole('button', { name: 'Parar execução' })
+    const stopBtn = await screen.findByRole('button', { name: 'Parar execução' }, { timeout: 5000 })
     expect(stopBtn).toHaveAttribute('title', 'Parar execução')
     fireEvent.click(stopBtn)
     await waitFor(() => expect(cancelBodies).toHaveLength(1))

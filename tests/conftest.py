@@ -116,6 +116,10 @@ def _isolated_settings_dirs(
     # Claude Code's ~/.claude.json is found next to ORIN_CLAUDE_HOME (inside this temporary folder) unless overridden.
     monkeypatch.delenv("ORIN_CLAUDE_CONFIG", raising=False)
     reset_cached_paths()
+    # The build locks subagents to the background. Most tests read a delegation's answer from the call itself, so they
+    # run unlocked and inline; the background-mode tests opt back in by clearing these variables.
+    monkeypatch.setenv("ORIN_SUBAGENT_MODE_LOCKED", "off")
+    monkeypatch.setenv("ORIN_DEFAULT_SUBAGENT_MODE", "inline")
     # Grep must not depend on a ripgrep the developer configured; the ripgrep tests set it themselves.
     monkeypatch.delenv("ORIN_RIPGREP_PATH", raising=False)
     # Child pytest subprocesses spawned inside tests must never inherit CI sharding.

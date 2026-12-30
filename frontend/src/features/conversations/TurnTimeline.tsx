@@ -2652,7 +2652,10 @@ export const TurnTimeline = memo(function TurnTimeline({
               }
             }
 
-            if (detailNodes.length > 0) {
+            if (stepEvents.length === 0 && thoughtItems.length === 0) {
+              // Status-only markers (e.g. turn completion) are neither thoughts nor steps to summarize.
+              timelineNodes.push(...detailNodes)
+            } else if (detailNodes.length > 0) {
               const hasFollowingText = bgEntries
                 .slice(lookahead)
                 .some((nextEntry) => nextEntry.item.kind === 'text')

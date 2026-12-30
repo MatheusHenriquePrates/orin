@@ -700,14 +700,14 @@ def test_prompts_and_run_subagent_text_reflect_background_vs_inline_mode(tmp_pat
             subagent_mode="inline",
         )
     )
-    assert "do NOT wait or keep polling with `check_subagent`" in code_bg
+    assert "never wait or poll with check_subagent" in code_bg
     assert "15s" in code_bg
     assert "later wait for all of them with `check_subagent` (agent_ids)" in code_in
 
     # 3) Antigravity isolated_cli_note
     agy_bg = isolated_cli_note("orin", adapter_name="antigravity", subagent_background_mode=True)
     agy_in = isolated_cli_note("orin", adapter_name="antigravity", subagent_background_mode=False)
-    assert "do NOT wait or keep polling with CheckSubagent (check_subagent)" in agy_bg
+    assert "never wait or poll with check_subagent" in agy_bg
     assert "15s" in agy_bg
     assert "then wait for all of them with CheckSubagent (check_subagent)" in agy_in
 
@@ -723,7 +723,7 @@ def test_prompts_and_run_subagent_text_reflect_background_vs_inline_mode(tmp_pat
         set_subagent_mode("conv-prompt-run", "background", engine=engine)
         out_bg = session._run_subagent("explore", "Inspect repo", run_in_background=True)
         assert out_bg.status == "succeeded"
-        assert "do NOT wait or keep polling with check_subagent" in out_bg.content
+        assert "Do not wait or poll with check_subagent" in out_bg.content
         assert "15s" in out_bg.content
         assert "project rule" in out_bg.content.lower()
 

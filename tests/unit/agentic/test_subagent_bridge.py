@@ -20,6 +20,11 @@ from agentos.agentic.background_watchdog import get_subagent_mode, set_modes_sto
 CHAT = "chat_bridge"
 
 
+@pytest.fixture(autouse=True)
+def _background_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ORIN_DEFAULT_SUBAGENT_MODE", raising=False)
+
+
 @pytest.fixture
 def modes_file(tmp_path: Path) -> Iterator[Path]:
     path = tmp_path / "subagent_modes.json"

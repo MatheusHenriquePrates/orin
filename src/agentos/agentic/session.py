@@ -7153,7 +7153,7 @@ class TurnSession:
             bg_mode = self._auto_background_enabled(caller)
             entries = [
                 (name, outcome.payload, outcome.status, outcome.content)
-                for (name, _), outcome in zip(pending, outcomes)
+                for (name, _), outcome in zip(pending, outcomes, strict=False)
             ]
             body = format_background_subagents_batch_started(entries, background_mode=bg_mode)
             agent_ids = [
@@ -7168,7 +7168,7 @@ class TurnSession:
                     "status": str(outcome.payload.get("status") or ("running" if outcome.status == "succeeded" else "failed")),
                     "output_file": str(outcome.payload.get("output_file") or ""),
                 }
-                for (name, _), outcome in zip(pending, outcomes)
+                for (name, _), outcome in zip(pending, outcomes, strict=False)
             ]
             return ToolOutcome(
                 status,

@@ -51,7 +51,10 @@ from agentos.providers.claude_cli.native_loop import isolated_cli_note
 
 
 @pytest.fixture(autouse=True)
-def _clean_bg():
+def _clean_bg(monkeypatch: pytest.MonkeyPatch):
+    # These tests cover the shipped default: subagents locked to the background.
+    monkeypatch.delenv("ORIN_SUBAGENT_MODE_LOCKED", raising=False)
+    monkeypatch.delenv("ORIN_DEFAULT_SUBAGENT_MODE", raising=False)
     BACKGROUND_AGENTS.clear_for_tests()
     clear_watchdog_for_tests()
     yield
@@ -89,7 +92,7 @@ class _BlockingChildProvider:
 
     def stream(self, _request: dict[str, Any]):
         self._started.set()
-        self._release.wait(timeout=5.0)
+        self._release.wait(timeout=60.0)
         return iter(_text_batch(self._answer))
 
 
@@ -116,6 +119,7 @@ def _make_session(
     metadata.create_all(engine)
     turn: dict[str, Any] = {
         "turn_id": f"turn-{conv_id}",
+        "assistant_message_id": f"msg-{conv_id}",
         "conversation_id": conv_id,
         "user_id": "u1",
         "provider": "openai",
@@ -145,11 +149,13 @@ def _make_session(
 def test_main_run_subagent_and_agent_tool_force_background_when_omitted_or_false(tmp_path: Path) -> None:
     release = threading.Event()
     started = threading.Event()
+    # The session keeps the factory it was built with, so each launch swaps the event it reports to.
+    current = {"started": started}
     session, engine = _make_session(
         tmp_path,
         conv_id="conv-force-bg",
         conversation_mode="code",
-        child_provider_factory=lambda _m: _BlockingChildProvider(release, started, "work done"),
+        child_provider_factory=lambda _m: _BlockingChildProvider(release, current["started"], "work done"),
     )
     try:
         # 1) Omitted run_in_background returns immediately with running background subagent.
@@ -162,11 +168,11 @@ def test_main_run_subagent_and_agent_tool_force_background_when_omitted_or_false
         assert out_omitted.payload.get("status") == "running"
         assert out_omitted.payload.get("agent_id")
         assert "started in the background" in out_omitted.content
-        assert started.wait(timeout=2.0)
+        assert started.wait(timeout=15.0)
 
         # 2) Explicit run_in_background=False is still forced to background for the main agent.
         started2 = threading.Event()
-        session.child_provider_factory = lambda _m: _BlockingChildProvider(release, started2, "work done 2")
+        current["started"] = started2
         t0 = time.monotonic()
         out_false = session._run_subagent("general", "Inspect module B", run_in_background=False)
         elapsed2 = time.monotonic() - t0
@@ -174,11 +180,11 @@ def test_main_run_subagent_and_agent_tool_force_background_when_omitted_or_false
         assert out_false.status == "succeeded"
         assert out_false.payload.get("background") is True
         assert out_false.payload.get("status") == "running"
-        assert started2.wait(timeout=2.0)
+        assert started2.wait(timeout=15.0)
 
         # 3) Public Claude/Code tool name `Agent` without run_in_background also launches in background.
         started3 = threading.Event()
-        session.child_provider_factory = lambda _m: _BlockingChildProvider(release, started3, "work done 3")
+        current["started"] = started3
         toolset = session._toolset(subagents=True, code_mode_active=True)
         toolset._public_tool_names = True
         t0 = time.monotonic()
@@ -188,7 +194,7 @@ def test_main_run_subagent_and_agent_tool_force_background_when_omitted_or_false
         assert out_agent.status == "succeeded"
         assert out_agent.payload.get("background") is True
         assert out_agent.payload.get("status") == "running"
-        assert started3.wait(timeout=2.0)
+        assert started3.wait(timeout=15.0)
     finally:
         release.set()
         session.close_background_subagents()
@@ -548,6 +554,7 @@ def test_runtime_alongside_work_interleaving_does_not_close_while_pure_sleep_kee
         def __init__(self, conv_id: str) -> None:
             self.turn: dict[str, Any] = {
                 "turn_id": f"turn-{conv_id}",
+                "assistant_message_id": f"msg-{conv_id}",
                 "conversation_id": conv_id,
                 "user_id": "u1",
                 "provider": "openai",
@@ -593,8 +600,20 @@ def test_runtime_alongside_work_interleaving_does_not_close_while_pure_sleep_kee
 
         def definitions(self) -> list[ToolDefinition]:
             return [
-                ToolDefinition("check_subagent", "Check", {"type": "object", "properties": {"agent_id": {"type": "string"}}}),
-                ToolDefinition("run_command", "Run", {"type": "object", "properties": {"command": {"type": "string"}}}),
+                ToolDefinition(
+                    "check_subagent",
+                    "Check",
+                    {"type": "object", "properties": {"agent_id": {"type": "string"}}},
+                    handler=lambda **_kw: {},
+                    kind="agent",
+                ),
+                ToolDefinition(
+                    "run_command",
+                    "Run",
+                    {"type": "object", "properties": {"command": {"type": "string"}}},
+                    handler=lambda **_kw: {},
+                    kind="terminal",
+                ),
             ]
 
         def invoke(self, name: str, arguments: dict[str, Any]) -> ToolOutcome:

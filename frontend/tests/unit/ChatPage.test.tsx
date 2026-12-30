@@ -155,6 +155,8 @@ describe('ChatPage', () => {
     renderChat()
 
     const first = await screen.findByText('Vou consultar o site.', { exact: false })
+    // Main-agent steps are collapsed into one summary row; opening it reveals the action in place.
+    fireEvent.click(await screen.findByTestId('main-steps-summary-toggle'))
     const action = await screen.findByText('Consultou example.com')
     const second = await screen.findByText('Pronto, terminei.', { exact: false })
 
@@ -1173,11 +1175,14 @@ describe('ChatPage', () => {
     currentScrollHeight = 2060
     emitProgressEvent()
 
+    // The new event lands in the collapsed summary row and must keep the scroll pinned on its own.
     await waitFor(() => {
-      expect(screen.getByTestId('code-tool-call-block')).toHaveTextContent('Preparando write_file')
+      expect(screen.getByTestId('main-steps-summary-toggle')).toHaveTextContent(/write_file/)
     })
-
     expect(scrollEl.scrollTop).toBe(2060)
+
+    fireEvent.click(screen.getByTestId('main-steps-summary-toggle'))
+    expect(await screen.findByTestId('code-tool-call-block')).toHaveTextContent('Preparando write_file')
     closeStream()
   })
 
