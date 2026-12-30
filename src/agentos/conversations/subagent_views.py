@@ -27,7 +27,7 @@ from sqlalchemy.engine import Engine
 from agentos.agentic.agent_progress import shared_progress_snapshot
 from agentos.agentic.agent_run_persistence import default_agent_runs_dir
 from agentos.agentic.background_agents import BACKGROUND_AGENTS
-from agentos.agentic.background_watchdog import compute_subagent_health
+from agentos.agentic.background_watchdog import UNKNOWN_TOOL, compute_subagent_health
 from agentos.agentic.tools._shared import (
     MAX_TRACKED_PROCESSES,
     _PROCESS_MANIFEST_PATH,
@@ -783,7 +783,7 @@ def get_agent_transcript(
     health, clean_idle = compute_subagent_health(
         state,
         idle_seconds=idle_seconds,
-        current_tool=current_tool,
+        current_tool=current_tool or (UNKNOWN_TOOL if live_entry is None else None),
     )
 
     # Resolve prompt text (skipped for incremental after_id polling & single-event lookups)

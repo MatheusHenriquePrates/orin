@@ -13,7 +13,7 @@ from sqlalchemy import select, update
 from agentos.agentic.agent_progress import shared_progress_snapshot
 from agentos.agentic.agent_run_persistence import AgentRunRecorder, default_agent_runs_dir
 from agentos.agentic.background_agents import BACKGROUND_AGENTS
-from agentos.agentic.background_watchdog import compute_subagent_health
+from agentos.agentic.background_watchdog import UNKNOWN_TOOL, compute_subagent_health
 from agentos.persistence.postgres.agent_runs import AgentRunRecord, AgentRunStore
 from agentos.persistence.postgres.schema import conversation_agents, conversations
 
@@ -64,7 +64,7 @@ def _serialize_run(
     health, clean_idle = compute_subagent_health(
         effective_state,
         idle_seconds=idle_seconds,
-        current_tool=current_tool,
+        current_tool=current_tool or (UNKNOWN_TOOL if live_entry is None else None),
     )
     name = (
         (live_entry.name if live_entry and live_entry.name else None)

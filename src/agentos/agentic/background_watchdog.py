@@ -25,7 +25,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any, Literal
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
 from agentos.persistence.postgres.schema import agent_runs, conversation_agents
@@ -53,9 +53,14 @@ LONG_RUNNING_TOOLS: frozenset[str] = frozenset({
     "terminal",
 })
 
+# What to pass as the current tool when the caller cannot see it (another process runs the subagent): a long command
+# is not a stalled subagent, so the patient threshold applies.
+UNKNOWN_TOOL = "run_command"
+
 _MODES_LOCK = threading.Lock()
 _MODES_CACHE: dict[str, SubagentDisplayMode] = {}
 _MODES_LOADED_PATH: Path | None = None
+_MODES_LOADED_STAMP: tuple[int, int] | None = None
 _MODES_STORAGE_OVERRIDE: Path | None = None
 _MODES_MEMORY_ONLY_OVERRIDE: bool = False
 
@@ -139,18 +144,29 @@ def _resolve_modes_file_path(engine: Engine | None = None) -> Path | None:
         return None
 
 
+def _modes_file_stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
+
+
 def _ensure_modes_loaded_locked(path: Path | None) -> None:
-    global _MODES_LOADED_PATH
+    """Read the file again whenever it changed: the API writes it and the agent's process reads it."""
+    global _MODES_LOADED_PATH, _MODES_LOADED_STAMP
     if path is None:
         return
     try:
         resolved = path.resolve()
     except OSError:
         resolved = path
-    if _MODES_LOADED_PATH == resolved:
+    stamp = _modes_file_stamp(resolved)
+    if _MODES_LOADED_PATH == resolved and _MODES_LOADED_STAMP == stamp:
         return
     _MODES_LOADED_PATH = resolved
-    if not resolved.is_file():
+    _MODES_LOADED_STAMP = stamp
+    if stamp is None:
         return
     try:
         raw = resolved.read_text(encoding="utf-8")
@@ -163,7 +179,7 @@ def _ensure_modes_loaded_locked(path: Path | None) -> None:
     for cid, mode in data.items():
         clean_cid = str(cid or "").strip()
         clean_mode = str(mode or "").strip().lower()
-        if clean_cid and clean_mode in VALID_SUBAGENT_MODES and clean_cid not in _MODES_CACHE:
+        if clean_cid and clean_mode in VALID_SUBAGENT_MODES:
             _MODES_CACHE[clean_cid] = clean_mode  # type: ignore[assignment]
 
 
@@ -182,11 +198,12 @@ def _persist_modes_atomic_locked(path: Path | None) -> None:
 
 def set_modes_storage_path_for_tests(path: Path | None, *, memory_only: bool = False) -> None:
     """Configure an isolated storage file (or memory-only mode) for deterministic tests."""
-    global _MODES_STORAGE_OVERRIDE, _MODES_MEMORY_ONLY_OVERRIDE, _MODES_LOADED_PATH
+    global _MODES_STORAGE_OVERRIDE, _MODES_MEMORY_ONLY_OVERRIDE, _MODES_LOADED_PATH, _MODES_LOADED_STAMP
     with _MODES_LOCK:
         _MODES_STORAGE_OVERRIDE = path
         _MODES_MEMORY_ONLY_OVERRIDE = bool(memory_only)
         _MODES_LOADED_PATH = None
+        _MODES_LOADED_STAMP = None
         _MODES_CACHE.clear()
 
 
@@ -818,16 +835,44 @@ class BackgroundAgentWatchdog:
 BACKGROUND_WATCHDOG = BackgroundAgentWatchdog()
 
 
+def _status_counts_from_database(engine: Engine, conversation_id: str) -> dict[str, int]:
+    """Counts for a process that does not run the subagents itself (the API)."""
+    counts = {"running": 0, "stalled": 0, "failed": 0}
+    try:
+        with engine.connect() as connection:
+            rows = connection.execute(
+                select(agent_runs.c.state, agent_runs.c.last_activity_at).where(
+                    agent_runs.c.conversation_id == str(conversation_id),
+                    agent_runs.c.state.in_(("queued", "running", "stalled")),
+                )
+            ).all()
+    except Exception:  # noqa: BLE001 - tolerate legacy schemas without agent_runs
+        logger.debug("could not count subagents of %s", conversation_id, exc_info=True)
+        return counts
+    now = datetime.now(UTC)
+    for state, last_activity in rows:
+        idle = None
+        if isinstance(last_activity, datetime):
+            seen = last_activity.replace(tzinfo=UTC) if last_activity.tzinfo is None else last_activity.astimezone(UTC)
+            idle = max(0.0, (now - seen).total_seconds())
+        health, _ = compute_subagent_health(state, idle_seconds=idle, current_tool=UNKNOWN_TOOL)
+        counts["stalled" if health == "stalled" else "running"] += 1
+    return counts
+
+
 def build_subagent_mode_status(
     conversation_id: str,
     *,
     mode: SubagentDisplayMode,
     released_wait: bool | None = None,
+    engine: Engine | None = None,
 ) -> dict[str, Any]:
     """Build the canonical ``GET/PUT /v1/conversations/{id}/subagents/mode`` payload."""
     from .background_agents import BACKGROUND_AGENTS
 
     counts = BACKGROUND_AGENTS.status_counts(conversation_id)
+    if engine is not None and not any(counts.values()):
+        counts = _status_counts_from_database(engine, conversation_id)
     payload: dict[str, Any] = {
         "conversation_id": conversation_id,
         "mode": mode,

@@ -10,6 +10,7 @@ from __future__ import annotations
 import time
 from typing import Any, Callable
 
+from . import subagent_bridge
 from .background_agents import BACKGROUND_AGENTS, format_subagent_notifications
 
 PROCESS_POLL_SECONDS = 0.25
@@ -63,6 +64,18 @@ def wait_for_background_work(
     extra_wake: Callable[[], bool] | None = None,
 ) -> None:
     """Return when a subagent or awaited job finishes, on cancel or a queued message, or at the deadline."""
+    with subagent_bridge.waiting(str(conversation_id or "")):
+        _wait_for_background_work(conversation_id, toolset, timeout=timeout, cancelled=cancelled, extra_wake=extra_wake)
+
+
+def _wait_for_background_work(
+    conversation_id: str,
+    toolset: Any,
+    *,
+    timeout: float,
+    cancelled: Callable[[], bool],
+    extra_wake: Callable[[], bool] | None,
+) -> None:
     deadline = time.monotonic() + max(0.0, float(timeout))
 
     def wake() -> bool:

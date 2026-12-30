@@ -24,6 +24,8 @@ from sqlalchemy.engine import Engine
 
 from agentos.persistence.postgres.schema import agent_runs, conversation_agents, conversations
 
+from . import subagent_bridge
+
 logger = logging.getLogger("agentos.agentic.background_agents")
 
 BackgroundAgentStatus = Literal["running", "stalled", "interrupted", "completed", "failed", "stopped"]
@@ -382,7 +384,8 @@ class BackgroundAgentRegistry:
             if had_waiter or has_active_turn:
                 self._release_requested.add(conv_id)
                 self._cond.notify_all()
-            return had_waiter
+        # The turn usually waits in another process (the API and the agent do not share memory).
+        return subagent_bridge.ask_release(conv_id) or had_waiter
 
     def clear_release_request(self, conversation_id: str) -> None:
         """Clear any pending release-to-background flag for ``conversation_id`` (e.g. when switching to inline)."""
@@ -391,6 +394,7 @@ class BackgroundAgentRegistry:
             return
         with self._cond:
             self._release_requested.discard(conv_id)
+        subagent_bridge.take_release(conv_id)
 
     def status_counts(self, conversation_id: str) -> dict[str, int]:
         """Count background subagents in ``conversation_id`` by live status."""
@@ -408,23 +412,27 @@ class BackgroundAgentRegistry:
         """Whether a main turn is currently blocked in ``wait_any`` for ``conversation_id``."""
         conv_id = str(conversation_id or "")
         with self._cond:
-            return self._active_waiters.get(conv_id, 0) > 0
+            if self._active_waiters.get(conv_id, 0) > 0:
+                return True
+        return subagent_bridge.someone_waits(conv_id)
 
     def is_release_requested(self, conversation_id: str) -> bool:
         conv_id = str(conversation_id or "")
         with self._cond:
-            return conv_id in self._release_requested
+            if conv_id in self._release_requested:
+                return True
+        return subagent_bridge.release_asked(conv_id)
 
     def consume_release_to_background(self, conversation_id: str) -> bool:
         """Consume a pending release-to-background request for ``conversation_id``."""
         conv_id = str(conversation_id or "")
         if not conv_id:
             return False
+        asked_elsewhere = subagent_bridge.take_release(conv_id)
         with self._cond:
-            if conv_id in self._release_requested:
-                self._release_requested.discard(conv_id)
-                return True
-            return False
+            asked_here = conv_id in self._release_requested
+            self._release_requested.discard(conv_id)
+        return asked_here or asked_elsewhere
 
     def active_entries(self, conversation_id: str | None = None) -> list[BackgroundAgentEntry]:
         """Return active (running or stalled) background subagent entries."""

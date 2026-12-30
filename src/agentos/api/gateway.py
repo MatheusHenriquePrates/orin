@@ -2148,7 +2148,7 @@ def create_app(services: ApiServices) -> FastAPI:
             engine = getattr(getattr(app_port, "store", app_port), "_engine", None)
             mode = get_subagent_mode(conversation_id, engine=engine)
             return JSONResponse(
-                _jsonable(build_subagent_mode_status(conversation_id, mode=mode)),
+                _jsonable(build_subagent_mode_status(conversation_id, mode=mode, engine=engine)),
                 status_code=200,
             )
 
@@ -2190,6 +2190,7 @@ def create_app(services: ApiServices) -> FastAPI:
                         conversation_id,
                         mode=mode,
                         released_wait=released_wait,
+                        engine=engine,
                     )
                 ),
                 status_code=200,
