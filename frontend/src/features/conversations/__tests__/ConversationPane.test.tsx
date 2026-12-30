@@ -344,4 +344,146 @@ describe('ConversationPane (variant="panel")', () => {
       model_id: 'openai/gpt-5',
     })
   })
+
+  it('reuses cached conversation snapshot on tab switch without loading flash, keeps UI on transient revalidation error, and caches composer metadata', async () => {
+    let customAgentsCalls = 0
+    let pluginCommandsCalls = 0
+    let skillsCalls = 0
+    let failConvARevalidation = false
+    let convASnapshotCalls = 0
+
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes('/events')) {
+        return new Response(new ReadableStream({ start() {} }), {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        })
+      }
+      if (url.includes('/v1/conversations/conv_a')) {
+        convASnapshotCalls += 1
+        if (failConvARevalidation && convASnapshotCalls > 1) {
+          return jsonResponse({ error: { code: 'internal_error', message: 'timeout' } }, 503)
+        }
+        return jsonResponse({
+          conversation_id: 'conv_a',
+          title: 'Conversa A',
+          state: 'completed',
+          mode: 'chat',
+          permission_mode: 'ask_permissions',
+          provider: 'openrouter',
+          model_id: 'anthropic/claude-sonnet-4-5',
+          messages: [
+            {
+              message_id: 'msg-a1',
+              sequence: 1,
+              role: 'user',
+              content: 'Mensagem da conversa A',
+              status: 'completed',
+              retryable: false,
+              attachments: [],
+              command: null,
+              turn_id: 'turn-a1',
+            },
+          ],
+          turns: [{ turn_id: 'turn-a1', state: 'completed', created_at: '2026-12-30T10:00:00Z' }],
+          activities: [],
+          activity_cursor: '15',
+          workspace: { kind: 'managed', path: null, folder_name: null, scope: 'chat', project_name: null },
+        })
+      }
+      if (url.includes('/v1/conversations/conv_b')) {
+        return jsonResponse({
+          conversation_id: 'conv_b',
+          title: 'Conversa B',
+          state: 'completed',
+          mode: 'chat',
+          permission_mode: 'ask_permissions',
+          provider: 'openrouter',
+          model_id: 'anthropic/claude-sonnet-4-5',
+          messages: [
+            {
+              message_id: 'msg-b1',
+              sequence: 1,
+              role: 'user',
+              content: 'Mensagem da conversa B',
+              status: 'completed',
+              retryable: false,
+              attachments: [],
+              command: null,
+              turn_id: 'turn-b1',
+            },
+          ],
+          turns: [{ turn_id: 'turn-b1', state: 'completed', created_at: '2026-12-30T10:01:00Z' }],
+          activities: [],
+          activity_cursor: '22',
+          workspace: { kind: 'managed', path: null, folder_name: null, scope: 'chat', project_name: null },
+        })
+      }
+      if (url.includes('/v1/custom-agents')) {
+        customAgentsCalls += 1
+        return jsonResponse({ agents: [] })
+      }
+      if (url.includes('/v1/plugins/commands')) {
+        pluginCommandsCalls += 1
+        return jsonResponse([])
+      }
+      if (url.includes('/v1/skills')) {
+        skillsCalls += 1
+        return jsonResponse({ items: [], next_cursor: null })
+      }
+      if (url.includes('/v1/settings/effective')) {
+        return jsonResponse({ settings: {} })
+      }
+      if (url.includes('/v1/code-mode/settings')) {
+        return jsonResponse({ system_notifications: false })
+      }
+      if (url.includes('/v1/providers/') && url.includes('/models')) {
+        return jsonResponse({ models: [] })
+      }
+      if (url.includes('/v1/workspace-folder')) {
+        return jsonResponse({
+          workspace: { kind: 'managed', path: null, folder_name: null, scope: 'chat', project_name: null },
+        })
+      }
+      return jsonResponse({ items: [] })
+    })
+
+    const client = new ApiClient({ fetchImpl, maxAttempts: 1 })
+    const { rerender } = render(
+      <ConversationPane conversationId="conv_a" client={client} variant="panel" />,
+    )
+
+    expect(await screen.findByText('Mensagem da conversa A')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(customAgentsCalls).toBe(1)
+      expect(pluginCommandsCalls).toBe(1)
+      expect(skillsCalls).toBe(1)
+    })
+
+    // Switch to conv_b
+    rerender(<ConversationPane conversationId="conv_b" client={client} variant="panel" />)
+    expect(await screen.findByText('Mensagem da conversa B')).toBeInTheDocument()
+
+    // Switch back to conv_a while background revalidation fails transiently (503)
+    failConvARevalidation = true
+    rerender(<ConversationPane conversationId="conv_a" client={client} variant="panel" />)
+
+    // Immediate cache hit: content is visible synchronously and no loading placeholder flashes
+    expect(screen.queryByText('Carregando conversa…')).not.toBeInTheDocument()
+    expect(screen.getByText('Mensagem da conversa A')).toBeInTheDocument()
+
+    await waitFor(() => {
+      expect(convASnapshotCalls).toBeGreaterThanOrEqual(2)
+    })
+
+    // Transient revalidation failure must NOT show fatal load error or clear cached transcript
+    expect(screen.getByText('Mensagem da conversa A')).toBeInTheDocument()
+    expect(screen.queryByText('A conversa não pôde ser carregada agora. Tente novamente.')).not.toBeInTheDocument()
+
+    // Global composer metadata endpoints were cached within the 60s TTL across switches
+    expect(customAgentsCalls).toBe(1)
+    expect(pluginCommandsCalls).toBe(1)
+    expect(skillsCalls).toBe(1)
+  })
 })

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
 import type { ApiClient } from '../../api/client'
 import { deleteConversation } from '../../api/conversations'
+import { invalidateConversationSnapshot } from '../conversations/conversationSnapshotCache'
 import { isKeyboardCaptureEvent } from '../keybindings/keyboardCapture'
 import {
   cancelDelete, cancelRename, commitRename, confirmDelete, dismissSessionToast, flushDeleteOnUnload, sessionPath, undoDelete,
@@ -64,7 +65,14 @@ export function SessionActionsHost({ client }: { client: ApiClient }) {
   const navigate = useNavigate()
   const location = useLocation()
   const confirmRef = useRef<HTMLButtonElement>(null)
-  const remove = useMemo(() => (id: string) => deleteConversation(client, id), [client])
+  const remove = useMemo(
+    () => async (id: string) => {
+      const result = await deleteConversation(client, id)
+      invalidateConversationSnapshot(client, id)
+      return result
+    },
+    [client],
+  )
 
   useEffect(() => {
     window.addEventListener('pagehide', flushDeleteOnUnload)

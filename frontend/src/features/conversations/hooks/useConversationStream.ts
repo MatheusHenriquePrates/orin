@@ -19,6 +19,25 @@ import { noticeForEvent, resolvePermissionRequestId } from '../../notifications/
 import type { ConversationNoticeScheduler } from '../../notifications/replyNotice'
 import { notifySystem, windowIsAway } from '../../notifications/systemNotify'
 import { PULSE_UPDATED_EVENT } from '../../pulse/pulseNavigation'
+import { beginConversationLoadPriority } from '../../sessions/sessionBackgroundActivity'
+import {
+  getCachedConversationSnapshot,
+  invalidateConversationSnapshot,
+  setCachedConversationSnapshot,
+  type CachedConversationEntry,
+} from '../conversationSnapshotCache'
+
+function shouldAdvanceCursor(current: string, next: string): boolean {
+  if (!next) return false
+  if (!current || current === '0') return true
+  if (next === '0') return false
+  const curNum = Number(current)
+  const nextNum = Number(next)
+  if (Number.isFinite(curNum) && Number.isFinite(nextNum)) {
+    return nextNum >= curNum
+  }
+  return true
+}
 
 function isFreshNotice(occurredAt?: string | null): boolean {
   if (!occurredAt) return true
@@ -91,6 +110,8 @@ export type UseConversationStreamOptions = {
   noticeSchedulerRef: MutableRefObject<ConversationNoticeScheduler | null>
   shownNoticesRef: MutableRefObject<Set<string>>
   codeNoticePrefsRef: MutableRefObject<CodeNoticePrefs>
+  initialCachedSnapshot?: CachedConversationEntry | null
+  onConversationNotFound?: (conversationId: string) => void
 }
 
 export function useConversationStream({
@@ -117,24 +138,40 @@ export function useConversationStream({
   noticeSchedulerRef,
   shownNoticesRef,
   codeNoticePrefsRef,
+  initialCachedSnapshot,
+  onConversationNotFound,
 }: UseConversationStreamOptions) {
-  const [loading, setLoading] = useState(true)
+  const cachedOnMount =
+    initialCachedSnapshot !== undefined
+      ? initialCachedSnapshot
+      : getCachedConversationSnapshot(client, conversationId)
+  const [loading, setLoading] = useState(() => !cachedOnMount)
   const [loadFailure, setLoadFailure] = useState<string | null>(null)
-  const [hasOlderActivities, setHasOlderActivities] = useState(false)
-  const [oldestActivityId, setOldestActivityId] = useState<number | null>(null)
+  const [hasOlderActivities, setHasOlderActivities] = useState(() => Boolean(cachedOnMount?.hasOlderActivities))
+  const [oldestActivityId, setOldestActivityId] = useState<number | null>(() => cachedOnMount?.oldestActivityId ?? null)
   const [loadingOlderActivities, setLoadingOlderActivities] = useState(false)
-  const [hasOlderMessages, setHasOlderMessages] = useState(false)
-  const [oldestMessageSequence, setOldestMessageSequence] = useState<number | null>(null)
+  const [hasOlderMessages, setHasOlderMessages] = useState(() => Boolean(cachedOnMount?.hasOlderMessages))
+  const [oldestMessageSequence, setOldestMessageSequence] = useState<number | null>(() => cachedOnMount?.oldestMessageSequence ?? null)
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false)
-  const [hasMoreTurns, setHasMoreTurns] = useState(false)
-  const [oldestTurnCursor, setOldestTurnCursor] = useState<string | null>(null)
+  const [hasMoreTurns, setHasMoreTurns] = useState(() => Boolean(cachedOnMount?.hasMoreTurns))
+  const [oldestTurnCursor, setOldestTurnCursor] = useState<string | null>(() => cachedOnMount?.oldestTurnCursor ?? null)
   const [loadingOlderTurns, setLoadingOlderTurns] = useState(false)
   const [visibleMessageCount, setVisibleMessageCount] = useState(INITIAL_MESSAGE_WINDOW)
-  const [historicalMessageIds, setHistoricalMessageIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [historicalMessageIds, setHistoricalMessageIds] = useState<ReadonlySet<string>>(
+    () => new Set(cachedOnMount?.conversation.messages.map((m) => m.message_id) ?? []),
+  )
 
-  const cursorRef = useRef('0')
+  const cursorRef = useRef(cachedOnMount?.cursor ?? '0')
   const loadingOlderRef = useRef(false)
   const loadingOlderMessagesRef = useRef(false)
+  const callerHandlesCacheHydrationRef = useRef(initialCachedSnapshot !== undefined)
+  useEffect(() => {
+    callerHandlesCacheHydrationRef.current = initialCachedSnapshot !== undefined
+  }, [initialCachedSnapshot])
+  const onConversationNotFoundRef = useRef(onConversationNotFound)
+  useEffect(() => {
+    onConversationNotFoundRef.current = onConversationNotFound
+  }, [onConversationNotFound])
   const codeSystemNotificationsRef = useRef(codeSystemNotifications)
   useEffect(() => {
     codeSystemNotificationsRef.current = codeSystemNotifications
@@ -182,6 +219,8 @@ export function useConversationStream({
         if (!next.has_older_messages) {
           setHasOlderMessages(false)
           setOldestMessageSequence(null)
+          setHasMoreTurns(Boolean(next.has_more_turns))
+          setOldestTurnCursor(next.oldest_turn_cursor ?? null)
           return next
         }
         const nextMsgIds = new Set(next.messages.map((m) => m.message_id))
@@ -194,6 +233,8 @@ export function useConversationStream({
         if (olderKept.length === 0) {
           setHasOlderMessages(Boolean(next.has_older_messages))
           setOldestMessageSequence(next.oldest_message_sequence ?? null)
+          setHasMoreTurns(Boolean(next.has_more_turns))
+          setOldestTurnCursor(next.oldest_turn_cursor ?? null)
           return next
         }
         const nextTurnMap = new Map<string, ConversationTurn>(next.turns.map((t) => [t.turn_id, t]))
@@ -228,10 +269,25 @@ export function useConversationStream({
       loadingOlderRef.current = false
       autoActivityBlockedIdRef.current = null
       dispatch({ type: 'snapshot', events: next.activities, cursor: next.activity_cursor })
+      setCachedConversationSnapshot(client, next.conversation_id, {
+        conversation: next,
+        events: next.activities,
+        cursor: next.activity_cursor,
+        hasOlderActivities: Boolean(next.has_older_activities),
+        oldestActivityId: next.oldest_activity_id ?? null,
+        hasOlderMessages: Boolean(next.has_older_messages),
+        oldestMessageSequence: next.oldest_message_sequence ?? null,
+        hasMoreTurns: Boolean(next.has_more_turns),
+        oldestTurnCursor: next.oldest_turn_cursor ?? null,
+      })
     } else {
       // R-34: reconcile snapshot activities both when settled and during RUNNING_STATES without rewinding cursor
-      if (next.activity_cursor && (cursorRef.current === '0' || next.activity_cursor !== '0')) {
+      if (shouldAdvanceCursor(cursorRef.current, next.activity_cursor)) {
         cursorRef.current = next.activity_cursor
+      }
+      if (next.has_older_activities) {
+        setHasOlderActivities(true)
+        setOldestActivityId((prev) => (prev === null ? (next.oldest_activity_id ?? null) : prev))
       }
       dispatch({
         type: 'reconcile_snapshot',
@@ -239,6 +295,23 @@ export function useConversationStream({
         cursor: next.activity_cursor,
         conversationState: next.state,
       })
+      if (!callerHandlesCacheHydrationRef.current) {
+        const existingCache = getCachedConversationSnapshot(client, next.conversation_id)
+        if (existingCache) {
+          setCachedConversationSnapshot(client, next.conversation_id, {
+            ...existingCache,
+            conversation: next,
+            events: next.activities.length > 0 ? next.activities : existingCache.events,
+            cursor: cursorRef.current || existingCache.cursor,
+            hasOlderActivities: existingCache.hasOlderActivities || Boolean(next.has_older_activities),
+            oldestActivityId: existingCache.oldestActivityId ?? (next.oldest_activity_id ?? null),
+            hasOlderMessages: Boolean(next.has_older_messages),
+            oldestMessageSequence: next.oldest_message_sequence ?? null,
+            hasMoreTurns: Boolean(next.has_more_turns),
+            oldestTurnCursor: next.oldest_turn_cursor ?? null,
+          })
+        }
+      }
     }
     return next
   }, [autoActivityBlockedIdRef, client, conversationId, dispatch, setCodePermissionMode, setConversation, userChangedPermissionRef])
@@ -418,6 +491,7 @@ export function useConversationStream({
     let cancelled = false
     let timer: number | undefined
     let attempts = 0
+    let releaseLoadPriority: (() => void) | null = null
     const controller = new AbortController()
 
     const reconnect = async (): Promise<void> => {
@@ -534,6 +608,48 @@ export function useConversationStream({
 
     const start = async () => {
       setLoadFailure(null)
+      const cached = loadAttempt === 0 ? getCachedConversationSnapshot(client, conversationId) : null
+      if (cached) {
+        cursorRef.current = cached.cursor
+        setLoading(false)
+        if (!callerHandlesCacheHydrationRef.current) {
+          setConversation((prev) =>
+            prev?.conversation_id === conversationId ? prev : cached.conversation,
+          )
+          setHasOlderActivities(cached.hasOlderActivities)
+          setOldestActivityId(cached.oldestActivityId)
+          setHasOlderMessages(cached.hasOlderMessages)
+          setOldestMessageSequence(cached.oldestMessageSequence)
+          setHasMoreTurns(cached.hasMoreTurns)
+          setOldestTurnCursor(cached.oldestTurnCursor)
+          setHistoricalMessageIds(new Set(cached.conversation.messages.map((m) => m.message_id)))
+          dispatch({ type: 'snapshot', events: cached.events, cursor: cached.cursor })
+        }
+        void listConversations(client, controller.signal)
+          .then((list) => { if (!cancelled && !controller.signal.aborted) setChats(list.items) })
+          .catch(() => undefined)
+        void reconnect()
+        try {
+          await loadSnapshot(false, controller.signal, { timeoutMs: SNAPSHOT_LOAD_TIMEOUT_MS })
+        } catch (caught) {
+          if (cancelled || controller.signal.aborted) return
+          if (caught instanceof ApiError && caught.status === 404) {
+            invalidateConversationSnapshot(client, conversationId)
+            onConversationNotFoundRef.current?.(conversationId)
+            cancelled = true
+            controller.abort()
+            if (timer !== undefined) window.clearTimeout(timer)
+            setLoadFailure(conversationLoadHeadline(caught))
+            setError('Não foi possível carregar esta conversa.')
+          }
+          // Ignore transient revalidation errors (timeout/network) so the cached conversation stays visible.
+        }
+        return
+      }
+
+      cursorRef.current = '0'
+      setLoading(true)
+      releaseLoadPriority = beginConversationLoadPriority()
       try {
         await loadSnapshot(true, controller.signal, { timeoutMs: SNAPSHOT_LOAD_TIMEOUT_MS })
         if (cancelled || controller.signal.aborted) return
@@ -541,9 +657,15 @@ export function useConversationStream({
         void reconnect()
       } catch (caught) {
         if (cancelled || controller.signal.aborted) return
+        if (caught instanceof ApiError && caught.status === 404) {
+          invalidateConversationSnapshot(client, conversationId)
+          onConversationNotFoundRef.current?.(conversationId)
+        }
         setLoadFailure(conversationLoadHeadline(caught))
         setError('Não foi possível carregar esta conversa.')
       } finally {
+        releaseLoadPriority?.()
+        releaseLoadPriority = null
         if (!cancelled) setLoading(false)
       }
     }
@@ -552,6 +674,8 @@ export function useConversationStream({
     return () => {
       cancelled = true
       controller.abort()
+      releaseLoadPriority?.()
+      releaseLoadPriority = null
       if (timer !== undefined) window.clearTimeout(timer)
     }
   }, [

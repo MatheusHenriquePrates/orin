@@ -6,6 +6,11 @@ import type { Conversation, ConversationMode } from '../../../api/conversations'
 import type { CodePermissionMode } from '../../../api/codeMode'
 import { useConversationStream, isResyncError, conversationLoadHeadline } from '../hooks/useConversationStream'
 import { ApiError } from '../../../api/errors'
+import {
+  clearConversationSnapshotCache,
+  getCachedConversationSnapshot,
+  setCachedConversationSnapshot,
+} from '../conversationSnapshotCache'
 
 const NOOP_TERMINAL = () => null
 
@@ -304,5 +309,239 @@ describe('useConversationStream (Etapa 3.16)', () => {
     })
     expect(snapshotCalls).toHaveLength(1)
     expect(conversationLoadHeadline(new ApiError({ status: 0, code: 'request_timeout' }))).toContain('demorou mais')
+  })
+
+  it('opens cached conversations immediately without loading flash, opens SSE from cached cursor, and ignores transient revalidation errors', async () => {
+    clearConversationSnapshotCache()
+    const dispatch = vi.fn()
+    const streamCursors: string[] = []
+    let resolveRevalidation!: () => void
+    let failMode: 'none' | 'timeout' | '404' = 'timeout'
+
+    const requestMock = vi.fn(async ({ path, parse }: { path: string; parse: (v: unknown) => unknown }) => {
+      if (path === '/v1/conversations') return parse({ items: [] })
+      await new Promise<void>((resolve) => {
+        resolveRevalidation = resolve
+      })
+      if (failMode === 'timeout') {
+        throw new ApiError({ status: 0, code: 'request_timeout' })
+      }
+      if (failMode === '404') {
+        throw new ApiError({ status: 404, code: 'not_found' })
+      }
+      return parse({
+        conversation_id: 'conv-cached',
+        title: 'Revalidada',
+        state: 'completed',
+        mode: 'chat',
+        permission_mode: 'ask_permissions',
+        provider: 'anthropic',
+        model_id: 'claude-sonnet-4-5',
+        messages: [
+          { message_id: 'm1', sequence: 1, role: 'user', content: 'Cacheado', status: 'completed', retryable: false, turn_id: 't1' },
+          { message_id: 'm2', sequence: 2, role: 'assistant', content: 'Novo do servidor', status: 'completed', retryable: false, turn_id: 't1' },
+        ],
+        turns: [{ turn_id: 't1', state: 'completed', created_at: '2026-12-30T10:00:00Z' }],
+        activities: [],
+        activity_cursor: '90',
+      })
+    })
+    const streamMock = vi.fn(async (opts: { path?: string }) => {
+      const path = opts?.path ?? ''
+      const match = path.match(/[?&]after=([^&]+)/)
+      streamCursors.push(match ? decodeURIComponent(match[1]) : '')
+      return new Promise<Response>(() => {})
+    })
+    const client = { request: requestMock, stream: streamMock } as unknown as ApiClient
+
+    const cachedConversation: Conversation = {
+      conversation_id: 'conv-cached',
+      title: 'Cacheada',
+      state: 'completed',
+      mode: 'chat',
+      permission_mode: 'ask_permissions',
+      messages: [
+        {
+          message_id: 'm1',
+          sequence: 1,
+          role: 'user',
+          content: 'Cacheado',
+          status: 'completed',
+          retryable: false,
+          attachments: [],
+          command: null,
+          turn_id: 't1',
+        },
+      ],
+      turns: [
+        {
+          turn_id: 't1',
+          state: 'completed',
+          created_at: '2026-12-30T10:00:00Z',
+          started_at: '2026-12-30T10:00:00Z',
+          finished_at: '2026-12-30T10:00:01Z',
+          scheduled_by_schedule_id: null,
+          code_mode: null,
+        },
+      ],
+      provider: 'anthropic',
+      model_id: 'claude-sonnet-4-5',
+      activities: [],
+      activity_cursor: '77',
+      workspace: { kind: 'managed', path: null, folderName: null, scope: 'chat', projectName: null },
+      context_usage: null,
+    }
+    setCachedConversationSnapshot(client, 'conv-cached', {
+      conversation: cachedConversation,
+      events: [
+        {
+          eventId: 'ev-77',
+          cursor: '77',
+          type: 'tool.finished',
+          kind: 'tool',
+          state: 'completed',
+          agentId: 'main',
+          summary: 'Atividade em cache',
+        },
+      ],
+      cursor: '77',
+      hasOlderActivities: true,
+      oldestActivityId: 70,
+      hasOlderMessages: true,
+      oldestMessageSequence: 1,
+      hasMoreTurns: true,
+      oldestTurnCursor: 't0',
+    })
+
+    const { result, unmount } = renderHook(() => {
+      const [conversation, setConversation] = useState<Conversation | null>(null)
+      const [, setChats] = useState<Array<{ conversation_id: string; title: string; state: string }>>([])
+      const [error, setError] = useState<string | null>(null)
+      const [, setCodePerm] = useState<CodePermissionMode>('ask_permissions')
+      const [, setPush] = useState<{ id: string; message: string } | null>(null)
+      const scrollRef = useRef<HTMLDivElement | null>(null)
+      const pinnedRef = useRef(true)
+      const pendingPrependScrollRef = useRef(null)
+      const autoActivityBlockedIdRef = useRef<number | null>(null)
+      const observedContentRef = useRef(new Set<string>())
+      const userChangedPermissionRef = useRef(false)
+      const conversationModeRef = useRef<ConversationMode>('chat')
+      const projectIdRef = useRef<string | null>(null)
+      const pendingAttentionStateRef = useRef({ conversationId: 'conv-cached', pending: false })
+      const noticeSchedulerRef = useRef(null)
+      const shownNoticesRef = useRef(new Set<string>())
+      const codeNoticePrefsRef = useRef({ notify_permissions: true, notify_completion: true, notification_sound: false })
+
+      const stream = useConversationStream({
+        client,
+        conversationId: 'conv-cached',
+        loadAttempt: 0,
+        codeSystemNotifications: false,
+        dispatch,
+        setConversation,
+        setChats,
+        setError,
+        setCodePermissionMode: setCodePerm,
+        setPushNotice: setPush,
+        terminalConversationState: NOOP_TERMINAL,
+        scrollRef,
+        pinnedRef,
+        pendingPrependScrollRef,
+        autoActivityBlockedIdRef,
+        observedContentRef,
+        userChangedPermissionRef,
+        conversationModeRef,
+        projectIdRef,
+        pendingAttentionStateRef,
+        noticeSchedulerRef,
+        shownNoticesRef,
+        codeNoticePrefsRef,
+      })
+      return { conversation, error, stream }
+    })
+
+    // Immediately rendered without loading flash
+    expect(result.current.stream.loading).toBe(false)
+    expect(result.current.stream.hasOlderActivities).toBe(true)
+    expect(result.current.stream.oldestActivityId).toBe(70)
+    expect(result.current.stream.hasMoreTurns).toBe(true)
+    expect(result.current.stream.oldestTurnCursor).toBe('t0')
+    expect(result.current.conversation?.title).toBe('Cacheada')
+
+    await waitFor(() => expect(streamCursors).toContain('77'))
+
+    // Transient timeout on background revalidation must NOT destroy visible conversation or set loadFailure
+    await act(async () => {
+      resolveRevalidation()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(result.current.stream.loadFailure).toBeNull()
+    expect(result.current.error).toBeNull()
+    expect(result.current.conversation?.title).toBe('Cacheada')
+    expect(getCachedConversationSnapshot(client, 'conv-cached')).not.toBeNull()
+    unmount()
+
+    // Now simulate 404 on background revalidation: must invalidate cache and show 404 failure
+    failMode = '404'
+    const onNotFound = vi.fn()
+    const second = renderHook(() => {
+      const [conversation, setConversation] = useState<Conversation | null>(null)
+      const [, setChats] = useState<Array<{ conversation_id: string; title: string; state: string }>>([])
+      const [error, setError] = useState<string | null>(null)
+      const [, setCodePerm] = useState<CodePermissionMode>('ask_permissions')
+      const [, setPush] = useState<{ id: string; message: string } | null>(null)
+      const scrollRef = useRef<HTMLDivElement | null>(null)
+      const pinnedRef = useRef(true)
+      const pendingPrependScrollRef = useRef(null)
+      const autoActivityBlockedIdRef = useRef<number | null>(null)
+      const observedContentRef = useRef(new Set<string>())
+      const userChangedPermissionRef = useRef(false)
+      const conversationModeRef = useRef<ConversationMode>('chat')
+      const projectIdRef = useRef<string | null>(null)
+      const pendingAttentionStateRef = useRef({ conversationId: 'conv-cached', pending: false })
+      const noticeSchedulerRef = useRef(null)
+      const shownNoticesRef = useRef(new Set<string>())
+      const codeNoticePrefsRef = useRef({ notify_permissions: true, notify_completion: true, notification_sound: false })
+
+      const stream = useConversationStream({
+        client,
+        conversationId: 'conv-cached',
+        loadAttempt: 0,
+        codeSystemNotifications: false,
+        dispatch,
+        setConversation,
+        setChats,
+        setError,
+        setCodePermissionMode: setCodePerm,
+        setPushNotice: setPush,
+        terminalConversationState: NOOP_TERMINAL,
+        scrollRef,
+        pinnedRef,
+        pendingPrependScrollRef,
+        autoActivityBlockedIdRef,
+        observedContentRef,
+        userChangedPermissionRef,
+        conversationModeRef,
+        projectIdRef,
+        pendingAttentionStateRef,
+        noticeSchedulerRef,
+        shownNoticesRef,
+        codeNoticePrefsRef,
+        onConversationNotFound: onNotFound,
+      })
+      return { conversation, error, stream }
+    })
+
+    await act(async () => {
+      resolveRevalidation()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    await waitFor(() => expect(second.result.current.stream.loadFailure).toContain('não está disponível'))
+    expect(onNotFound).toHaveBeenCalledWith('conv-cached')
+    expect(getCachedConversationSnapshot(client, 'conv-cached')).toBeNull()
+    second.unmount()
   })
 })

@@ -31,7 +31,7 @@ import { getSharedPoolStatus } from '../../api/sharedPool'
 import { deleteUpload, uploadFile } from '../../api/uploads'
 import {
   getCodeModeSettings, listWorkspaceFiles, manageConversationWorktree,
-  type CodePermissionMode,
+  normalizeCodePermissionMode, type CodePermissionMode,
 } from '../../api/codeMode'
 import { getEffectiveSettings, readBrowserHumanHandoffEnabled } from '../../api/settings'
 import { attachWorkspaceFolder, detachWorkspaceFolder, inspectWorkspaceFolder, type WorkspaceState } from '../../api/workspace'
@@ -121,6 +121,17 @@ import { notifySystem, windowIsAway } from '../notifications/systemNotify'
 import { TurnTimeline } from './TurnTimeline'
 import { WorkspaceFilePreview, type WorkspaceFileReference } from './WorkspaceFileCard'
 import { activityReducer, createActivityState } from './activityReducer'
+import {
+  getCachedConversationSnapshot,
+  getCachedCustomAgents,
+  getCachedPluginCommands,
+  getCachedSkills,
+  setCachedConversationSnapshot,
+  setCachedCustomAgents,
+  setCachedPluginCommands,
+  setCachedSkills,
+  type CachedConversationInput,
+} from './conversationSnapshotCache'
 import { GoalBanner } from '../pipelines/GoalBanner'
 import { ClaudeCliOutdatedBanner } from './ClaudeCliOutdatedBanner'
 import { PipelineProjectionContext } from '../pipelines/PipelineRunCard'
@@ -158,6 +169,7 @@ import {
   updateSessionState,
   useSessionStore,
 } from '../sessions/sessionStore'
+import { reportConversationBackgroundActivity } from '../sessions/sessionBackgroundActivity'
 
 const TOOL_CAPABILITY_NAMES = new Set(['tools', 'tool_use', 'function_calling'])
 const MAX_MESSAGE_CHARACTERS = 16000
@@ -288,19 +300,28 @@ function ConversationPaneInner({
   const location = useLocation()
   const navigate = useNavigate()
   const client = useMemo(() => clientProp ?? createBrowserApiClient(), [clientProp])
+  const initialCachedSnapshot = useMemo(
+    () => (conversationId ? getCachedConversationSnapshot(client, conversationId) : null),
+    [client, conversationId],
+  )
   const sessionStore = useSessionStore()
   const sessionTitles = sessionStore.titles
   const hasPinnedSessions = sessionStore.pinned.some((item) => !sessionStore.hidden.includes(item.id))
   const reduced = useReducedMotion()
   const customTheme = useCustomThemeState()
 
-  const [conversation, setConversation] = useState<Conversation | null>(null)
+  const [conversation, setConversation] = useState<Conversation | null>(() => initialCachedSnapshot?.conversation ?? null)
   const [chats, setChats] = useState<Array<{ conversation_id: string; title: string; state: string }>>([])
   const [message, setMessage] = useState('')
   const submitInFlight = useRef(false) // W7-R13
   const composerTextRef = useRef('') // W7-R9: what the composer holds when an async send fails
   useEffect(() => { composerTextRef.current = message }, [message])
-  const [codePermissionMode, setCodePermissionMode] = useState<CodePermissionMode>('ask_permissions')
+  const [codePermissionMode, setCodePermissionMode] = useState<CodePermissionMode>(() => {
+    const cachedConv = initialCachedSnapshot?.conversation
+    if (!cachedConv) return 'ask_permissions'
+    const resolvedPerm = cachedConv.permission_mode ?? (cachedConv.mode === 'code' ? 'accept_edits' : 'ask_permissions')
+    return normalizeCodePermissionMode(resolvedPerm)
+  })
   const [codeSystemNotifications, setCodeSystemNotifications] = useState(false)
   const [browserHumanHandoffEnabled, setBrowserHumanHandoffEnabled] = useState(false)
   const codeNoticePrefsRef = useRef({ notify_permissions: true, notify_completion: true, notification_sound: true })
@@ -331,7 +352,15 @@ function ConversationPaneInner({
   const [cancelledTurnIds, setCancelledTurnIds] = useState<Set<string>>(() => new Set())
   const [atBottom, setAtBottom] = useState(true)
   const [newActivityCount, setNewActivityCount] = useState(0)
-  const [activity, dispatch] = useReducer(activityReducer, undefined, createActivityState)
+  const [activity, dispatch] = useReducer(activityReducer, initialCachedSnapshot, (cached) =>
+    cached
+      ? activityReducer(createActivityState(cached.cursor), {
+          type: 'snapshot',
+          events: cached.events,
+          cursor: cached.cursor,
+        })
+      : createActivityState(),
+  )
   const [optimisticAgentMsgs, setOptimisticAgentMsgs] = useState<AgentMessagesState>({})
   const agentMessages = useMemo(() => activity.events.reduce(applyAgentMessageEvent, optimisticAgentMsgs), [activity.events, optimisticAgentMsgs])
   const agentProgress = useMemo(() => reduceAgentProgressEvents(activity.events), [activity.events])
@@ -351,8 +380,8 @@ function ConversationPaneInner({
   // `VisionModelSetting` already reads.
   const [turnModelCatalog, setTurnModelCatalog] = useState<ProviderModel | null>(null)
   const [visionCandidates, setVisionCandidates] = useState<ProviderModel[]>([])
-  const [pluginCommands, setPluginCommands] = useState<PluginCommand[]>([])
-  const [skills, setSkills] = useState<SkillSummary[]>([])
+  const [pluginCommands, setPluginCommands] = useState<PluginCommand[]>(() => getCachedPluginCommands(client) ?? [])
+  const [skills, setSkills] = useState<SkillSummary[]>(() => getCachedSkills(client) ?? [])
   // W7: the folder's own skills and commands, the answer panel of /help and /status, and command notices.
   const [catalogCommands, setCatalogCommands] = useState<CatalogCommand[]>([])
   const [infoPanel, setInfoPanel] = useState<InfoPanel | null>(null)
@@ -382,12 +411,14 @@ function ConversationPaneInner({
   }))
   const [subagentModeStatus, setSubagentModeStatus] = useState<{
     conversationId: string
+    loaded: boolean
     hasActiveWait: boolean
     runningSubagents: number
     stalledSubagents: number
     failedSubagents: number
   }>(() => ({
     conversationId,
+    loaded: false,
     hasActiveWait: false,
     runningSubagents: 0,
     stalledSubagents: 0,
@@ -404,6 +435,7 @@ function ConversationPaneInner({
       ? subagentModeStatus
       : {
           conversationId,
+          loaded: false,
           hasActiveWait: false,
           runningSubagents: 0,
           stalledSubagents: 0,
@@ -527,10 +559,28 @@ function ConversationPaneInner({
     : `/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(conversationId)}`
   const conversationPath = conversationPathOverride ?? defaultConversationPath
 
+  const skipCacheSaveForIdRef = useRef<string | null>(null)
+  const latestCachePayloadRef = useRef<{
+    conversationId: string
+    entry: CachedConversationInput
+  } | null>(null)
+  const handleConversationNotFound = useCallback((missingId: string) => {
+    skipCacheSaveForIdRef.current = missingId
+    if (latestCachePayloadRef.current?.conversationId === missingId) {
+      latestCachePayloadRef.current = null
+    }
+  }, [])
+  useEffect(() => {
+    if (skipCacheSaveForIdRef.current) {
+      skipCacheSaveForIdRef.current = null
+    }
+  }, [conversationId, loadAttempt])
+
   const {
     loading,
     setLoading,
     loadFailure,
+    setLoadFailure,
     hasOlderActivities,
     setHasOlderActivities,
     oldestActivityId,
@@ -538,16 +588,20 @@ function ConversationPaneInner({
     loadingOlderActivities,
     hasOlderMessages,
     setHasOlderMessages,
+    oldestMessageSequence,
     setOldestMessageSequence,
     loadingOlderMessages,
     setLoadingOlderMessages,
     hasMoreTurns,
+    setHasMoreTurns,
     oldestTurnCursor,
+    setOldestTurnCursor,
     loadingOlderTurns,
     visibleMessageCount,
     setVisibleMessageCount,
     historicalMessageIds,
     setHistoricalMessageIds,
+    cursorRef,
     loadingOlderRef,
     loadingOlderMessagesRef,
     loadSnapshot,
@@ -578,7 +632,50 @@ function ConversationPaneInner({
     noticeSchedulerRef,
     shownNoticesRef,
     codeNoticePrefsRef,
+    initialCachedSnapshot,
+    onConversationNotFound: handleConversationNotFound,
   })
+
+  useEffect(() => {
+    if (!conversationId || !conversation || conversation.conversation_id !== conversationId) return
+    if (skipCacheSaveForIdRef.current === conversationId) return
+    const entry: CachedConversationInput = {
+      conversation,
+      events: activity.events,
+      cursor: cursorRef.current || activity.cursor || '0',
+      hasOlderActivities,
+      oldestActivityId,
+      hasOlderMessages,
+      oldestMessageSequence,
+      hasMoreTurns,
+      oldestTurnCursor,
+    }
+    latestCachePayloadRef.current = { conversationId, entry }
+    setCachedConversationSnapshot(client, conversationId, entry)
+  }, [
+    activity.cursor,
+    activity.events,
+    client,
+    conversation,
+    conversationId,
+    cursorRef,
+    hasMoreTurns,
+    hasOlderActivities,
+    hasOlderMessages,
+    oldestActivityId,
+    oldestMessageSequence,
+    oldestTurnCursor,
+  ])
+
+  useEffect(() => {
+    const currentId = conversationId
+    return () => {
+      const latest = latestCachePayloadRef.current
+      if (!latest || latest.conversationId !== currentId) return
+      if (skipCacheSaveForIdRef.current === currentId) return
+      setCachedConversationSnapshot(client, currentId, latest.entry)
+    }
+  }, [client, conversationId])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -670,13 +767,21 @@ function ConversationPaneInner({
   // with GET /v1/conversations/{id} for the browser's HTTP/1.1 connection pool.
   const conversationLoaded = conversation !== null
   const visionCatalogLoadedRef = useRef(false)
-  const [mentionAgents, setMentionAgents] = useState<MentionAgent[]>([])
+  const [mentionAgents, setMentionAgents] = useState<MentionAgent[]>(() => {
+    const cached = getCachedCustomAgents(client)
+    return cached
+      ? cached.filter((agent) => agent.enabled).map((agent) => ({ name: agent.name, description: agent.description }))
+      : []
+  })
   useEffect(() => {
     if (!conversationLoaded) return
     const controller = new AbortController()
-    listCustomAgents(client, controller.signal)
+    const cached = getCachedCustomAgents(client)
+    const pending = cached ? Promise.resolve(cached) : listCustomAgents(client, controller.signal)
+    pending
       .then((agents) => {
         if (!controller.signal.aborted) {
+          if (!cached) setCachedCustomAgents(client, agents)
           setMentionAgents(agents.filter((agent) => agent.enabled).map((agent) => ({ name: agent.name, description: agent.description })))
         }
       })
@@ -702,14 +807,28 @@ function ConversationPaneInner({
   // A failure here must never block an ordinary conversation.
   useEffect(() => {
     if (!conversationLoaded) return
+    const cachedCommands = getCachedPluginCommands(client)
+    const cachedSkills = getCachedSkills(client)
     const controller = new AbortController()
     Promise.allSettled([
-      listPluginCommands(client, controller.signal),
-      listSkills(client, { limit: 100 }, controller.signal),
+      cachedCommands ? Promise.resolve(cachedCommands) : listPluginCommands(client, controller.signal),
+      cachedSkills
+        ? Promise.resolve({ items: cachedSkills, next_cursor: null })
+        : listSkills(client, { limit: 100 }, controller.signal),
     ]).then(([commands, availableSkills]) => {
       if (controller.signal.aborted) return
-      setPluginCommands(commands.status === 'fulfilled' ? commands.value : [])
-      setSkills(availableSkills.status === 'fulfilled' ? availableSkills.value.items : [])
+      if (commands.status === 'fulfilled') {
+        if (!cachedCommands) setCachedPluginCommands(client, commands.value)
+        setPluginCommands(commands.value)
+      } else {
+        setPluginCommands([])
+      }
+      if (availableSkills.status === 'fulfilled') {
+        if (!cachedSkills) setCachedSkills(client, availableSkills.value.items)
+        setSkills(availableSkills.value.items)
+      } else {
+        setSkills([])
+      }
     })
     return () => controller.abort()
   }, [client, conversationLoaded])
@@ -793,6 +912,8 @@ function ConversationPaneInner({
   const [renderedConversationId, setRenderedConversationId] = useState(conversationId)
   if (conversationId !== renderedConversationId) {
     setRenderedConversationId(conversationId)
+    setLoadAttempt(0)
+    setLoadFailure(null)
     setSelectionFor('')
     setChatProvider(null)
     setChatModelId('')
@@ -810,14 +931,39 @@ function ConversationPaneInner({
     setBrowserHandoffOpenedForKey(null)
     setSelectedWorkbenchFile(null)
     setChangedFilesExpanded(false)
-    setHasOlderActivities(false)
-    setOldestActivityId(null)
-    setHasOlderMessages(false)
-    setOldestMessageSequence(null)
     setLoadingOlderMessages(false)
     setVisibleMessageCount(INITIAL_MESSAGE_WINDOW)
-    setHistoricalMessageIds(new Set())
-    dispatch({ type: 'snapshot', events: [], cursor: '0' })
+    if (initialCachedSnapshot) {
+      setConversation(initialCachedSnapshot.conversation)
+      setLoading(false)
+      setHasOlderActivities(initialCachedSnapshot.hasOlderActivities)
+      setOldestActivityId(initialCachedSnapshot.oldestActivityId)
+      setHasOlderMessages(initialCachedSnapshot.hasOlderMessages)
+      setOldestMessageSequence(initialCachedSnapshot.oldestMessageSequence)
+      setHasMoreTurns(initialCachedSnapshot.hasMoreTurns)
+      setOldestTurnCursor(initialCachedSnapshot.oldestTurnCursor)
+      setHistoricalMessageIds(new Set(initialCachedSnapshot.conversation.messages.map((m) => m.message_id)))
+      const resolvedPerm =
+        initialCachedSnapshot.conversation.permission_mode ??
+        (initialCachedSnapshot.conversation.mode === 'code' ? 'accept_edits' : 'ask_permissions')
+      setCodePermissionMode(normalizeCodePermissionMode(resolvedPerm))
+      dispatch({
+        type: 'snapshot',
+        events: initialCachedSnapshot.events,
+        cursor: initialCachedSnapshot.cursor,
+      })
+    } else {
+      setConversation(null)
+      setLoading(true)
+      setHasOlderActivities(false)
+      setOldestActivityId(null)
+      setHasOlderMessages(false)
+      setOldestMessageSequence(null)
+      setHasMoreTurns(false)
+      setOldestTurnCursor(null)
+      setHistoricalMessageIds(new Set())
+      dispatch({ type: 'snapshot', events: [], cursor: '0' })
+    }
   } else if (conversation && conversation.conversation_id === conversationId && selectionFor !== conversationId) {
     const initialProvider = asProviderName(conversation.provider)
     if (initialProvider) {
@@ -1083,6 +1229,7 @@ function ConversationPaneInner({
         setSubagentDisplayModeState({ conversationId, mode: res.mode })
         setSubagentModeStatus({
           conversationId,
+          loaded: true,
           hasActiveWait: res.has_active_wait,
           runningSubagents: res.running_subagents,
           stalledSubagents: res.stalled_subagents,
@@ -1122,6 +1269,40 @@ function ConversationPaneInner({
     storeSubagentHealth.failedIds.size,
     activeSubagentModeStatus.failedSubagents,
   )
+
+  const hasLoadedSubagentStatus = activeSubagentModeStatus.loaded
+  useEffect(() => {
+    if (!conversationId) return
+    if (!hasLoadedSubagentStatus && storeRunningSubagents.size === 0 && storeSubagentHealth.stalledIds.size === 0) {
+      return
+    }
+    let reportedRunningSubagents = activeSubagentModeStatus.runningSubagents
+    let reportedStalledSubagents = Math.max(
+      storeSubagentHealth.stalledIds.size,
+      activeSubagentModeStatus.stalledSubagents,
+    )
+    if (storeRunningSubagents.size > 0) {
+      let runningOnly = 0
+      for (const agentId of storeRunningSubagents) {
+        if (!storeSubagentHealth.stalledIds.has(agentId)) {
+          runningOnly += 1
+        }
+      }
+      reportedRunningSubagents = runningOnly
+      reportedStalledSubagents = storeSubagentHealth.stalledIds.size
+    }
+    reportConversationBackgroundActivity(conversationId, {
+      runningSubagents: reportedRunningSubagents,
+      stalledSubagents: reportedStalledSubagents,
+    })
+  }, [
+    conversationId,
+    hasLoadedSubagentStatus,
+    storeRunningSubagents,
+    storeSubagentHealth.stalledIds,
+    activeSubagentModeStatus.runningSubagents,
+    activeSubagentModeStatus.stalledSubagents,
+  ])
 
   // Turns a root (non-subagent) terminal event already ended; `anyTurn` when such an event names no turn. A plan or
   // permission event the turn moved past (exit_plan_mode then ask_user in the same native turn) does not end it.
@@ -1212,6 +1393,7 @@ function ConversationPaneInner({
         setSubagentDisplayModeState({ conversationId, mode: res.mode })
         setSubagentModeStatus({
           conversationId,
+          loaded: true,
           hasActiveWait: res.has_active_wait,
           runningSubagents: res.running_subagents,
           stalledSubagents: res.stalled_subagents,
