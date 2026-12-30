@@ -2175,9 +2175,10 @@ def create_app(services: ApiServices) -> FastAPI:
             app_port = require_port(services.conversation_application)
             engine = getattr(getattr(app_port, "store", app_port), "_engine", None)
             mode = set_subagent_mode(conversation_id, payload.mode, engine=engine)
+            requested_mode = str(payload.mode or "").strip().lower()
             should_release = (
                 payload.release_waiting is True
-                or (payload.release_waiting is None and mode == "background")
+                or (payload.release_waiting is None and requested_mode == "background" and mode == "background")
             )
             released_wait = False
             if mode == "inline" and payload.release_waiting is not True:

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { ThemeProvider } from '../../../app/ThemeContext';
@@ -352,10 +352,13 @@ describe('Long task reconciliation, powershell tool blocks, and workbench/team c
       await screen.findByText(/Relatório final: todos os provedores foram auditados com sucesso\./i),
     ).toBeInTheDocument();
     expect(screen.queryByTestId('code-changed-files-card')).toBeNull();
-    const batchToggle = screen.getByTestId('code-tool-batch-toggle');
+    // Background mode collapses main steps into a single discreet line; open Detalhes to inspect the batch.
+    fireEvent.click(screen.getByTestId('main-steps-summary-toggle'));
+    const summaryBody = screen.getByTestId('main-steps-summary-body');
+    const batchToggle = within(summaryBody).getByTestId('code-tool-batch-toggle');
     fireEvent.click(batchToggle);
-    expect(screen.getByText(/Find Ashy providers\.json, mask API keys/i)).toBeInTheDocument();
-    expect(screen.getByText(/providers\.json masked ok/i)).toBeInTheDocument();
+    expect(within(summaryBody).getByText(/Find Ashy providers\.json, mask API keys/i)).toBeInTheDocument();
+    expect(within(summaryBody).getByText(/providers\.json masked ok/i)).toBeInTheDocument();
   });
 
   it('does not duplicate assistant text or thoughts when reconcile_snapshot merges backend-compacted deltas over granular SSE deltas', () => {

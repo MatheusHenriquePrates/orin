@@ -395,9 +395,12 @@ describe('ChatPage ref-03 and SceneView integration', () => {
 
     expect(await screen.findByText('Inspecione o repositório')).toBeInTheDocument()
     expect(await screen.findByTestId('turn-timeline')).toBeInTheDocument()
+    expect(screen.getByTestId('load-older-activities')).toBeInTheDocument()
+    // Background mode collapses main steps and thoughts into one discreet line until expanded.
+    const user = userEvent.setup()
+    await user.click(screen.getByTestId('main-steps-summary-toggle'))
     expect(screen.getByTestId('code-tool-call-block')).toBeInTheDocument()
     expect(screen.getByTestId('thought-block-completed')).toBeInTheDocument()
-    expect(screen.getByTestId('load-older-activities')).toBeInTheDocument()
   })
 
   it('shows "Aguardando Antigravity (7 min)" when the turn emits waiting_subagents', async () => {

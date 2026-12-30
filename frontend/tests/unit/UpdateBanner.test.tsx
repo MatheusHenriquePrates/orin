@@ -237,4 +237,170 @@ describe('UpdateBanner', () => {
     fireEvent.click(screen.getByTestId('update-banner-close'))
     expect(screen.queryByTestId('update-banner')).not.toBeInTheDocument()
   })
+
+  it('auto-dismisses a completed update notice after 8s, persists dismissal, and only reappears for a new attempt', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const flushAsync = async () => {
+      for (let i = 0; i < 6; i += 1) {
+        await act(async () => {
+          await new Promise<void>((resolve) => {
+            queueMicrotask(resolve)
+          })
+        })
+      }
+    }
+    try {
+      jobState = {
+        state: 'idle',
+        current_version: '1.7.1',
+        last_attempt: { status: 'updated', version: '1.7.1', at: '2026-12-30T10:00:00+0000' },
+      }
+      const first = render(
+        <I18nProvider initialLocale="pt-BR">
+          <UpdateBanner />
+        </I18nProvider>,
+      )
+
+      await flushAsync()
+      expect(screen.getByText('Versão 1.7.1')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Dispensar aviso de atualização' })).toHaveTextContent('Concluído')
+
+      // Still visible right before 8s
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(7800)
+      })
+      expect(screen.getByTestId('update-banner')).toBeInTheDocument()
+      expect(window.localStorage.getItem('orin.update.dismissed-attempt')).toBeNull()
+
+      // Auto-dismisses at 8s and records the attempt as seen
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300)
+      })
+      expect(screen.queryByTestId('update-banner')).not.toBeInTheDocument()
+      expect(window.localStorage.getItem('orin.update.dismissed-attempt')).toBe('2026-12-30T10:00:00+0000')
+
+      // Reopening / remounting for the same attempt keeps it hidden
+      first.unmount()
+      const second = render(
+        <I18nProvider initialLocale="pt-BR">
+          <UpdateBanner />
+        </I18nProvider>,
+      )
+      await flushAsync()
+      expect(screen.queryByTestId('update-banner')).not.toBeInTheDocument()
+
+      // A newer completed update attempt shows again
+      second.unmount()
+      jobState = {
+        state: 'idle',
+        current_version: '1.7.2',
+        last_attempt: { status: 'updated', version: '1.7.2', at: '2026-12-31T10:00:00+0000' },
+      }
+      render(
+        <I18nProvider initialLocale="pt-BR">
+          <UpdateBanner />
+        </I18nProvider>,
+      )
+      await flushAsync()
+      expect(screen.getByText('Versão 1.7.2')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does NOT auto-dismiss available, in-progress, failed, or rolled-back update banners after 8s', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const flushAsync = async () => {
+      for (let i = 0; i < 6; i += 1) {
+        await act(async () => {
+          await new Promise<void>((resolve) => {
+            queueMicrotask(resolve)
+          })
+        })
+      }
+    }
+    try {
+      // 1. Available update
+      const avail = render(
+        <I18nProvider initialLocale="pt-BR">
+          <UpdateBanner />
+        </I18nProvider>,
+      )
+      await flushAsync()
+      act(() => listener?.({ currentVersion: '1.7.1', latestVersion: '1.7.2' }))
+      expect(screen.getByText('Orin 1.7.2 está disponível.')).toBeInTheDocument()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(12_000)
+      })
+      expect(screen.getByText('Orin 1.7.2 está disponível.')).toBeInTheDocument()
+      avail.unmount()
+
+      // 2. Downloading (in progress)
+      jobState = {
+        state: 'downloading',
+        current_version: '1.7.1',
+        version: '1.7.2',
+        label: 'Baixando 1.7.2',
+        progress: 0.5,
+      }
+      const dl = render(
+        <I18nProvider initialLocale="pt-BR">
+          <UpdateBanner />
+        </I18nProvider>,
+      )
+      await flushAsync()
+      expect(screen.getByText('Baixando 1.7.2 — 50%')).toBeInTheDocument()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(12_000)
+      })
+      expect(screen.getByText('Baixando 1.7.2 — 50%')).toBeInTheDocument()
+      dl.unmount()
+
+      // 3. Failed job
+      jobState = {
+        state: 'failed',
+        current_version: '1.7.1',
+        error: { message: 'Falha ao baixar', hint: 'Tente novamente.' },
+      }
+      const failed = render(
+        <I18nProvider initialLocale="pt-BR">
+          <UpdateBanner />
+        </I18nProvider>,
+      )
+      await flushAsync()
+      expect(screen.getByText('Falha ao baixar')).toBeInTheDocument()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(12_000)
+      })
+      expect(screen.getByText('Falha ao baixar')).toBeInTheDocument()
+      failed.unmount()
+
+      // 4. Rolled-back last attempt
+      jobState = {
+        state: 'idle',
+        current_version: '1.7.1',
+        last_attempt: {
+          status: 'rolled_back',
+          version: '1.7.2',
+          restored: '1.7.1',
+          message: 'A nova versão não iniciou',
+          at: '2026-12-30T11:00:00+0000',
+        },
+      }
+      render(
+        <I18nProvider initialLocale="pt-BR">
+          <UpdateBanner />
+        </I18nProvider>,
+      )
+      await flushAsync()
+      expect(screen.getByText('A nova versão não iniciou')).toBeInTheDocument()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(12_000)
+      })
+      expect(screen.getByText('A nova versão não iniciou')).toBeInTheDocument()
+      expect(window.localStorage.getItem('orin.update.dismissed-attempt')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

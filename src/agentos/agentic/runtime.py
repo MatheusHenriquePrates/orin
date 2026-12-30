@@ -582,6 +582,8 @@ class AgenticTurnRuntime:
         self._stop_hook_active = False
         self._stop_continuations = 0
         self._bg_continuations = 0
+        self._bg_subagent_poll_count = 0
+        self._bg_poll_lock = threading.Lock()
         self._started_mono = time.monotonic()
         self._last_visible_text_at: datetime | None = None
         self._silent_tool_rounds = 0
@@ -1111,14 +1113,56 @@ class AgenticTurnRuntime:
         self._output_cap = raised
         return raised
 
+    def _check_background_handoff_after_tools(
+        self,
+        turn: Mapping[str, object],
+        results: list[dict[str, object]],
+    ) -> str | None:
+        from .background_handoff import evaluate_background_handoff_after_tools
+
+        is_sub = bool(turn.get("is_subagent")) or (
+            hasattr(self.store, "text") and hasattr(self.store, "agent_id")
+        )
+        lock = getattr(self, "_bg_poll_lock", None)
+        if lock is not None:
+            with lock:
+                reason, new_count = evaluate_background_handoff_after_tools(
+                    turn,
+                    results,
+                    current_poll_count=int(getattr(self, "_bg_subagent_poll_count", 0)),
+                    engine=getattr(self.store, "_engine", None),
+                    is_subagent=is_sub,
+                    pipeline_request=self.pipeline_request,
+                )
+                self._bg_subagent_poll_count = new_count
+                return reason
+        reason, new_count = evaluate_background_handoff_after_tools(
+            turn,
+            results,
+            current_poll_count=int(getattr(self, "_bg_subagent_poll_count", 0)),
+            engine=getattr(self.store, "_engine", None),
+            is_subagent=is_sub,
+            pipeline_request=self.pipeline_request,
+        )
+        self._bg_subagent_poll_count = new_count
+        return reason
+
     def run(self, turn_id: str, *, turn: dict[str, object] | None = None) -> AgenticRunResult:
         resolved_turn = turn or self._load(turn_id)
         is_sub = bool(resolved_turn.get("is_subagent")) or (hasattr(self.store, "text") and hasattr(self.store, "agent_id"))
         conv_id = str(resolved_turn.get("conversation_id") or "") if not is_sub else ""
         if conv_id:
             from .background_agents import BACKGROUND_AGENTS
+            from .background_handoff import turn_is_releasable
 
-            BACKGROUND_AGENTS.begin_turn(conv_id)
+            releasable = turn_is_releasable(
+                resolved_turn,
+                is_subagent=is_sub,
+                pipeline_request=self.pipeline_request,
+                compact_request=self.compact_request,
+                shell_command=self.shell_command,
+            )
+            BACKGROUND_AGENTS.begin_turn(conv_id, releasable=releasable)
         try:
             return self._run_with_queued_count(turn_id, turn=resolved_turn)
         finally:
@@ -1186,6 +1230,7 @@ class AgenticTurnRuntime:
         self._stop_hook_active = False
         self._stop_continuations = 0
         self._bg_continuations = 0
+        self._bg_subagent_poll_count = 0
         self._started_mono = time.monotonic()
         self._last_visible_text_at: datetime | None = None
         self._silent_tool_rounds = 0
@@ -1238,6 +1283,8 @@ class AgenticTurnRuntime:
         emitted_text_in_turn = False
         last_emitted_text_ended_with_newline = True
         continuing_text = False
+        bg_handoff_reason: str | None = None
+        bg_handoff_closing_sent = False
         is_live_or_friend = self._is_live_or_friend(turn)
         self._active_turn_live_or_friend = is_live_or_friend
         self._active_turn_live_voice = self._is_live_voice(turn)
@@ -1348,7 +1395,11 @@ class AgenticTurnRuntime:
                 published = ", ".join(sorted(str(item.get("function", {}).get("name", "")) for item in tool_schemas)) or "nenhuma"
                 phase_note = f"{phases.PHASE_INSTRUCTIONS[self.phases.current]}\nFerramentas disponíveis agora: {published}."
                 window = [*window, {"role": "system", "content": phase_note}]
-            if final_iteration:
+            if bg_handoff_closing_sent:
+                from .background_handoff import handoff_closing_instruction
+
+                window = [*window, {"role": "system", "content": handoff_closing_instruction(bg_handoff_reason)}]
+            elif final_iteration:
                 window = [*window, {"role": "system", "content": CLOSING_INSTRUCTION}]
             context = self._context_usage(messages, window, tool_schemas)
             if self.context_reporting:
@@ -1368,7 +1419,7 @@ class AgenticTurnRuntime:
                     reason=str(getattr(adj, "reason", "")),
                     model=str(mdl or turn.get("model_id") or ""),
                 )
-            if final_iteration:
+            if final_iteration or bg_handoff_closing_sent:
                 request["tool_choice"] = "none"
             if str(turn.get("provider", "")).lower() == "anthropic":
                 from agentos.provider_catalog.claude_code import is_claude_cli_bridge_url
@@ -1895,7 +1946,7 @@ class AgenticTurnRuntime:
                 continuing_text = not calls
                 self._life(turn, "running")
                 continue
-            if (calls or (finish is not None and finish.value == "TOOL_CALLS")) and not final_iteration:
+            if (calls or (finish is not None and finish.value == "TOOL_CALLS")) and not final_iteration and not bg_handoff_closing_sent:
                 self._effect_finished(
                     turn, provider_effect_id, state="APPLIED",
                     result_ref=f"conversation-turn:{turn_id}:provider:{iteration}",
@@ -2014,7 +2065,13 @@ class AgenticTurnRuntime:
                     return AgenticRunResult("reconciliation_required", iteration, action_count, "EFFECT_RECONCILIATION_REQUIRED")
                 if self.limits.safety_max_tool_rounds is not None and tool_rounds >= self.limits.safety_max_tool_rounds:
                     return self._pause_for_safety(turn, iteration, action_count)
-                self._inject_queued_inputs(turn, messages)
+                if not bg_handoff_closing_sent:
+                    handoff = self._check_background_handoff_after_tools(turn, results)
+                    if handoff is not None:
+                        bg_handoff_reason = handoff
+                        bg_handoff_closing_sent = True
+                if not bg_handoff_closing_sent:
+                    self._inject_queued_inputs(turn, messages)
                 self._life(turn, "running")
                 continue
             has_text = bool("".join(text_parts).strip())
@@ -2022,6 +2079,7 @@ class AgenticTurnRuntime:
             if (
                 malformed_call_reason
                 and not final_iteration
+                and not bg_handoff_closing_sent
                 and malformed_call_retries < MALFORMED_TOOL_CALL_RETRIES
             ):
                 # A text-protocol call block that could not be read used to vanish, ending the turn empty.
@@ -2040,7 +2098,7 @@ class AgenticTurnRuntime:
                 })
                 self._life(turn, "running")
                 continue
-            if not has_text and (not is_subagent or bool(thinking_parts) or (action_count > 0 and empty_response_retries < 2)):
+            if not has_text and not bg_handoff_closing_sent and (not is_subagent or bool(thinking_parts) or (action_count > 0 and empty_response_retries < 2)):
                 empty_response_retries += 1
                 self._effect_finished(turn, provider_effect_id, state="APPLIED", private_result={"outcome": "empty"})
                 if not final_iteration:
@@ -2060,6 +2118,7 @@ class AgenticTurnRuntime:
                 has_text
                 and not is_subagent
                 and not final_iteration
+                and not bg_handoff_closing_sent
                 and promise_nudge_retries < 1
                 and looks_like_unfulfilled_promise("".join(text_parts))
             ):
@@ -2069,10 +2128,15 @@ class AgenticTurnRuntime:
                 messages.append({"role": "user", "content": system_reminder(PROMISE_NUDGE_REMINDER), "_reminder": True})
                 self._life(turn, "running")
                 continue
-            if (finish is not None or has_text) and not (final_iteration and not has_text):
-                gate_action = self._get_verification_gate().evaluate_turn_end(
-                    turn, self, allow_continuation=not final_iteration,
-                )
+            if (finish is not None or has_text or bg_handoff_closing_sent) and not (final_iteration and not has_text and not bg_handoff_closing_sent):
+                if bg_handoff_closing_sent:
+                    from .verification_gate import VerificationGateAction
+
+                    gate_action = VerificationGateAction(action="complete")
+                else:
+                    gate_action = self._get_verification_gate().evaluate_turn_end(
+                        turn, self, allow_continuation=not final_iteration,
+                    )
                 if gate_action.action == "continue" and gate_action.system_message:
                     self._effect_finished(
                         turn, provider_effect_id, state="APPLIED",
@@ -2105,7 +2169,7 @@ class AgenticTurnRuntime:
                     HookEvent.STOP, stop_hook_active=self._stop_hook_active, stop_reason="completed",
                     last_assistant_message="".join(text_parts)[:4000],
                 )
-                if stop_decision is not None and stop_decision.blocked and not stop_decision.stop and self._stop_continuations < MAX_STOP_CONTINUATIONS:
+                if not bg_handoff_closing_sent and stop_decision is not None and stop_decision.blocked and not stop_decision.stop and self._stop_continuations < MAX_STOP_CONTINUATIONS:
                     # A Stop hook refused the answer: the model gets its reason and the turn goes on.
                     self._effect_finished(
                         turn, provider_effect_id, state="APPLIED",
@@ -2133,28 +2197,38 @@ class AgenticTurnRuntime:
                 pending_background = bool(
                     main_turn
                     and not final_iteration
+                    and not bg_handoff_closing_sent
                     and has_pending_background_work(conv_id, self.toolset, since_monotonic=since_mono)
                 )
                 if main_turn:
                     from .background_agents import BACKGROUND_AGENTS
-                    from .background_watchdog import get_subagent_mode
+                    from .background_watchdog import auto_background_mode_active
                     from .person_request import stops_for_person
 
-                    needs_person = stops_for_person(turn, "".join(text_parts))
-                    BACKGROUND_AGENTS.hold_for_person(conv_id, held=needs_person)
-                    if needs_person:
-                        # The question stays last on the screen; what is still running reports on the next turn.
+                    if bg_handoff_closing_sent:
+                        BACKGROUND_AGENTS.hold_for_person(conv_id, held=False)
                         pending_background = False
-                    elif BACKGROUND_AGENTS.consume_release_to_background(conv_id):
-                        pending_background = False
-                    elif (
-                        pending_background
-                        and get_subagent_mode(conv_id, engine=getattr(self.store, "_engine", None)) == "background"
-                        and not has_pending_awaited_processes(self.toolset)
-                        and bool(BACKGROUND_AGENTS.running(conv_id))
-                    ):
-                        # VS Code-style background mode: release turn cleanly while subagents run.
-                        pending_background = False
+                    else:
+                        needs_person = stops_for_person(turn, "".join(text_parts))
+                        BACKGROUND_AGENTS.hold_for_person(conv_id, held=needs_person)
+                        if needs_person:
+                            # The question stays last on the screen; what is still running reports on the next turn.
+                            pending_background = False
+                        elif BACKGROUND_AGENTS.consume_release_to_background(conv_id):
+                            pending_background = False
+                        elif (
+                            pending_background
+                            and auto_background_mode_active(
+                                turn,
+                                engine=getattr(self.store, "_engine", None),
+                                is_subagent=is_subagent,
+                                pipeline_request=self.pipeline_request,
+                            )
+                            and not has_pending_awaited_processes(self.toolset)
+                            and bool(BACKGROUND_AGENTS.running(conv_id))
+                        ):
+                            # VS Code-style background mode: release turn cleanly while subagents run.
+                            pending_background = False
                 if pending_background and self._bg_continuations < MAX_BACKGROUND_CONTINUATIONS:
                     from .background_agents import BACKGROUND_AGENTS
 
@@ -2246,7 +2320,7 @@ class AgenticTurnRuntime:
                 self._life(turn, "completed")
                 _finish_store(self.store, turn, segments=_finalized_segments())
                 self._settle_quality(turn, "completed")
-                return AgenticRunResult("completed", iteration, action_count, budget_exhausted=final_iteration and (iteration > 1 or bool(calls)), verification=verification)
+                return AgenticRunResult("completed", iteration, action_count, budget_exhausted=final_iteration and not bg_handoff_closing_sent and (iteration > 1 or bool(calls)), verification=verification)
             self._effect_finished(turn, provider_effect_id, state="APPLIED", private_result={"outcome": "empty"})
         # Reaching this point means the loop ended without any provider answer
         # that carried text; a turn that produced text has already returned
@@ -4136,6 +4210,8 @@ class AgenticTurnRuntime:
                     norm_m_path = str(norm_m_path).replace("\\", "/")
                     if norm_m_path:
                         mutated_path_meta = norm_m_path
+                from .background_handoff import is_pure_wait_shell_command, is_still_running_subagent_poll
+
                 res_entry: dict[str, object] = {
                     "id": call_id, "name": name, "status": outcome.status,
                     "content": outcome.content, "images": list(outcome.images or []),
@@ -4145,6 +4221,10 @@ class AgenticTurnRuntime:
                     "handoff_kind": outcome.payload.get("handoff_kind"),
                     "error_code": outcome.error_code,
                     "read_path": read_path,
+                    "still_running_subagent_poll": is_still_running_subagent_poll(
+                        name, outcome.status, outcome.payload
+                    ),
+                    "pure_wait_command": is_pure_wait_shell_command(name, arguments),
                 }
                 if outcome.payload.get("waiting_human_handoff"):
                     res_entry["tool_payload"] = dict(outcome.payload)

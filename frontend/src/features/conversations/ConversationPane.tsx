@@ -63,7 +63,7 @@ import { WorkspaceNavigation } from '../projects/WorkspaceNavigation'
 import { PreferencesModal } from '../settings/PreferencesModal'
 import { ActivityStream } from './ActivityStream'
 import { AgentPulse, modeFromEvents, pulseDetailFromEvents } from './AgentPulse'
-import { ChatLiveStatusBar } from './ChatLiveStatusBar'
+import { ChatLiveStatusBar, type ReleaseToBackgroundStatus } from './ChatLiveStatusBar'
 import { isMainAgentId, useRunningSubagents, useSubagentHealth } from './liveSubagentsStore'
 import {
   attachUserScrollIntentListeners,
@@ -371,6 +371,15 @@ function ConversationPaneInner({
     mode: readCachedSubagentDisplayMode(conversationId),
   }))
   const [subagentModeLoading, setSubagentModeLoading] = useState(false)
+  const [releaseFeedback, setReleaseFeedback] = useState<{
+    conversationId: string
+    turnId: string | null
+    status: ReleaseToBackgroundStatus
+  }>(() => ({
+    conversationId,
+    turnId: null,
+    status: 'idle',
+  }))
   const [subagentModeStatus, setSubagentModeStatus] = useState<{
     conversationId: string
     hasActiveWait: boolean
@@ -1088,51 +1097,6 @@ function ConversationPaneInner({
     }
   }, [client, conversationId, subagentSyncSignal])
 
-  const handleSetSubagentDisplayMode = useCallback(
-    async (nextMode: SubagentDisplayMode, options?: { releaseWaiting?: boolean }) => {
-      if (!conversationId) return
-      const prevMode = subagentDisplayMode
-      const releaseWaiting = options?.releaseWaiting ?? nextMode === 'background'
-      writeCachedSubagentDisplayMode(conversationId, nextMode)
-      setSubagentDisplayModeState({ conversationId, mode: nextMode })
-      if (releaseWaiting) {
-        setSubagentModeStatus((prev) =>
-          prev.conversationId === conversationId ? { ...prev, hasActiveWait: false } : prev,
-        )
-      }
-      setSubagentModeLoading(true)
-      try {
-        const res = await setConversationSubagentMode(client, conversationId, nextMode, {
-          releaseWaiting,
-        })
-        writeCachedSubagentDisplayMode(conversationId, res.mode)
-        setSubagentDisplayModeState({ conversationId, mode: res.mode })
-        setSubagentModeStatus({
-          conversationId,
-          hasActiveWait: res.has_active_wait,
-          runningSubagents: res.running_subagents,
-          stalledSubagents: res.stalled_subagents,
-          failedSubagents: res.failed_subagents,
-        })
-      } catch {
-        writeCachedSubagentDisplayMode(conversationId, prevMode)
-        setSubagentDisplayModeState({ conversationId, mode: prevMode })
-      } finally {
-        setSubagentModeLoading(false)
-      }
-    },
-    [client, conversationId, subagentDisplayMode],
-  )
-
-  const handleToggleSubagentDisplayMode = useCallback(() => {
-    const nextMode: SubagentDisplayMode = subagentDisplayMode === 'background' ? 'inline' : 'background'
-    void handleSetSubagentDisplayMode(nextMode, { releaseWaiting: nextMode === 'background' })
-  }, [handleSetSubagentDisplayMode, subagentDisplayMode])
-
-  const handleReleaseToBackground = useCallback(() => {
-    void handleSetSubagentDisplayMode('background', { releaseWaiting: true })
-  }, [handleSetSubagentDisplayMode])
-
   const handleInspectSubagent = useCallback(
     (agentId: string) => {
       setInspectTarget({ conversationId, agentId })
@@ -1196,6 +1160,123 @@ function ConversationPaneInner({
     && openQuestionTurnIds.size === 0
     && !hasTerminalEventForActiveTurn
     && !isActivityTerminal
+
+  const currentTurnId = activeTurn?.turn_id ?? null
+  const runningRef = useRef(running)
+  const activeTurnIdRef = useRef<string | null>(currentTurnId)
+  useEffect(() => {
+    runningRef.current = running
+    activeTurnIdRef.current = currentTurnId
+  }, [currentTurnId, running])
+
+  if (
+    !running &&
+    releaseFeedback.status !== 'idle' &&
+    releaseFeedback.conversationId === conversationId
+  ) {
+    setReleaseFeedback({ conversationId, turnId: null, status: 'idle' })
+  }
+
+  const effectiveReleaseStatus: ReleaseToBackgroundStatus =
+    running &&
+    releaseFeedback.conversationId === conversationId &&
+    (releaseFeedback.turnId === null ||
+      currentTurnId === null ||
+      releaseFeedback.turnId === currentTurnId)
+      ? releaseFeedback.status
+      : 'idle'
+
+  const handleSetSubagentDisplayMode = useCallback(
+    async (nextMode: SubagentDisplayMode, options?: { releaseWaiting?: boolean }) => {
+      if (!conversationId) return
+      const prevMode = subagentDisplayMode
+      const releaseWaiting = options?.releaseWaiting ?? nextMode === 'background'
+      const attemptRelease = Boolean(releaseWaiting && running)
+      const targetTurnId = activeTurn?.turn_id ?? activeTurnIdRef.current ?? null
+
+      writeCachedSubagentDisplayMode(conversationId, nextMode)
+      setSubagentDisplayModeState({ conversationId, mode: nextMode })
+      if (attemptRelease) {
+        setReleaseFeedback({
+          conversationId,
+          turnId: targetTurnId,
+          status: 'releasing',
+        })
+      }
+      setSubagentModeLoading(true)
+      try {
+        const res = await setConversationSubagentMode(client, conversationId, nextMode, {
+          releaseWaiting,
+        })
+        writeCachedSubagentDisplayMode(conversationId, res.mode)
+        setSubagentDisplayModeState({ conversationId, mode: res.mode })
+        setSubagentModeStatus({
+          conversationId,
+          hasActiveWait: res.has_active_wait,
+          runningSubagents: res.running_subagents,
+          stalledSubagents: res.stalled_subagents,
+          failedSubagents: res.failed_subagents,
+        })
+        if (attemptRelease) {
+          if (!runningRef.current) {
+            setReleaseFeedback({ conversationId, turnId: null, status: 'idle' })
+          } else if (res.released_wait === true) {
+            setReleaseFeedback({
+              conversationId,
+              turnId: activeTurnIdRef.current ?? targetTurnId,
+              status: 'releasing',
+            })
+          } else if (res.released_wait === false) {
+            setReleaseFeedback({
+              conversationId,
+              turnId: activeTurnIdRef.current ?? targetTurnId,
+              status: 'failed',
+            })
+          } else {
+            setReleaseFeedback({ conversationId, turnId: null, status: 'idle' })
+          }
+        }
+      } catch {
+        if (prevMode !== nextMode) {
+          writeCachedSubagentDisplayMode(conversationId, prevMode)
+          setSubagentDisplayModeState({ conversationId, mode: prevMode })
+        }
+        if (attemptRelease && runningRef.current) {
+          setReleaseFeedback({
+            conversationId,
+            turnId: activeTurnIdRef.current ?? targetTurnId,
+            status: 'failed',
+          })
+        }
+      } finally {
+        setSubagentModeLoading(false)
+      }
+    },
+    [activeTurn?.turn_id, client, conversationId, running, subagentDisplayMode],
+  )
+
+  const handleToggleSubagentDisplayMode = useCallback(() => {
+    const nextMode: SubagentDisplayMode = subagentDisplayMode === 'background' ? 'inline' : 'background'
+    void handleSetSubagentDisplayMode(nextMode, { releaseWaiting: nextMode === 'background' })
+  }, [handleSetSubagentDisplayMode, subagentDisplayMode])
+
+  const handleReleaseToBackground = useCallback(() => {
+    void handleSetSubagentDisplayMode('background', { releaseWaiting: true })
+  }, [handleSetSubagentDisplayMode])
+
+  const handleComposerSubagentModeClick = useCallback(() => {
+    if (subagentDisplayMode === 'background' && running && effectiveRunningSubagents > 0) {
+      void handleSetSubagentDisplayMode('background', { releaseWaiting: true })
+      return
+    }
+    if (subagentDisplayMode === 'inline') {
+      void handleSetSubagentDisplayMode('background', { releaseWaiting: true })
+      return
+    }
+    void handleSetSubagentDisplayMode('inline', { releaseWaiting: false })
+  }, [effectiveRunningSubagents, handleSetSubagentDisplayMode, running, subagentDisplayMode])
+
+  const stopMainOnly = subagentDisplayMode === 'background' && effectiveRunningSubagents > 0
 
   const cliAccounts = useCliAccounts({
     client,
@@ -2386,7 +2467,7 @@ function ConversationPaneInner({
       if (liveVoiceOpen || pulseStudioOpen || tasksOpen || projectMenuOpen) return
       if (document.querySelector('[role="dialog"], [role="listbox"], [role="search"]')) return
       event.preventDefault()
-      void stop()
+      void stop(stopMainOnly ? { keepSubagents: true } : undefined)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -2400,6 +2481,7 @@ function ConversationPaneInner({
     projectMenuOpen,
     running,
     stop,
+    stopMainOnly,
     stopping,
     tasksOpen,
   ])
@@ -3691,12 +3773,14 @@ function ConversationPaneInner({
             events={activity.events}
             connection={activity.connection}
             detail={mainStatusDetail}
+            runningSubagentCount={effectiveRunningSubagents}
             subagentDisplayMode={subagentDisplayMode}
             stalledSubagentCount={effectiveStalledSubagents}
             failedSubagentCount={effectiveFailedSubagents}
             hasActiveBackgroundWait={activeSubagentModeStatus.hasActiveWait}
             onReleaseToBackground={handleReleaseToBackground}
             releasingToBackground={subagentModeLoading}
+            releaseStatus={effectiveReleaseStatus}
             onOpenAgentMap={() => setAgentMapOpenSignal((value) => value + 1)}
           />
         )}
@@ -3707,7 +3791,12 @@ function ConversationPaneInner({
           onSubmit={() => void submit()}
           onSend={(nextText) => void submit(nextText)}
           onOpenVoiceSettings={() => setLiveVoiceSettingsOpen(true)}
-          onStop={() => void stop()}
+          onStop={() => void stop(stopMainOnly ? { keepSubagents: true } : undefined)}
+          stopTooltip={
+            stopMainOnly
+              ? 'Parar só o principal (os subagentes continuam em 2º plano)'
+              : 'Parar execução'
+          }
           running={running}
           disabled={stopping}
           settings={panelModelPicker}
@@ -3793,10 +3882,16 @@ function ConversationPaneInner({
               ? undefined
               : {
                   mode: subagentDisplayMode,
-                  loading: subagentModeLoading,
+                  loading:
+                    subagentModeLoading ||
+                    (subagentDisplayMode === 'background' &&
+                      running &&
+                      effectiveRunningSubagents > 0 &&
+                      effectiveReleaseStatus === 'releasing'),
                   runningSubagents: effectiveRunningSubagents,
                   stalledSubagents: effectiveStalledSubagents,
-                  onToggle: handleToggleSubagentDisplayMode,
+                  onToggle: handleComposerSubagentModeClick,
+                  onReleaseToBackground: handleReleaseToBackground,
                 }
           }
           cliAccountControl={

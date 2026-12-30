@@ -14,6 +14,8 @@ export type ChatLiveStatusTone =
   | 'error'
   | 'cancelled'
 
+export type ReleaseToBackgroundStatus = 'idle' | 'releasing' | 'failed'
+
 export type ChatLiveStatusBarProps = {
   conversationId: string
   conversation: Conversation | null
@@ -34,6 +36,7 @@ export type ChatLiveStatusBarProps = {
   hasActiveBackgroundWait?: boolean
   onReleaseToBackground?: () => void | Promise<void>
   releasingToBackground?: boolean
+  releaseStatus?: ReleaseToBackgroundStatus
   onOpenAgentMap?: () => void
 }
 
@@ -294,8 +297,11 @@ export function ChatLiveStatusBar({
   hasActiveBackgroundWait = false,
   onReleaseToBackground,
   releasingToBackground = false,
+  releaseStatus,
   onOpenAgentMap,
 }: ChatLiveStatusBarProps) {
+  const effectiveReleaseStatus: ReleaseToBackgroundStatus =
+    releaseStatus ?? (releasingToBackground ? 'releasing' : 'idle')
   const storeRunningSubagents = useRunningSubagents(conversationId, runningSubagentCount === undefined)
   const storeSubagentHealth = useSubagentHealth(
     conversationId,
@@ -413,80 +419,99 @@ export function ChatLiveStatusBar({
       const bgWait = detectBackgroundWait(mainEvents, activeTurn?.turn_id)
       const isWaitingForSubagents =
         bgWait?.kind === 'subagent' || mode === 'waiting_agent' || hasActiveBackgroundWait
-      showReleaseToBackground = Boolean(isWaitingForSubagents && onReleaseToBackground)
+      showReleaseToBackground = Boolean(
+        onReleaseToBackground && (subCount > 0 || isWaitingForSubagents),
+      )
 
-      if (bgWait) {
+      if (effectiveReleaseStatus === 'releasing') {
+        tone = 'running'
+        title = 'Soltando o chat…'
+        subtitle =
+          subCount > 0
+            ? 'Os subagentes continuam trabalhando em 2º plano'
+            : 'Encerrando espera do principal'
+      } else if (bgWait) {
         tone = 'waiting-background'
         title = bgWait.kind === 'process' ? 'Esperando um processo' : 'Esperando subagentes'
-        subtitle = `${bgWait.target.slice(0, 88)} · não precisa responder`
+        subtitle =
+          effectiveReleaseStatus === 'failed'
+            ? 'Não deu pra soltar agora'
+            : `${bgWait.target.slice(0, 88)} · não precisa responder`
       } else if (hasActiveBackgroundWait) {
         tone = 'waiting-background'
         title = 'Esperando subagentes'
-        subtitle = 'subagentes · não precisa responder'
+        subtitle =
+          effectiveReleaseStatus === 'failed'
+            ? 'Não deu pra soltar agora'
+            : 'subagentes · não precisa responder'
       } else {
         tone = 'running'
         title = phaseLabelForMode(mode)
 
-        let lastEvMs = Number.NaN
-        for (let idx = mainEvents.length - 1; idx >= 0; idx -= 1) {
-          const ev = mainEvents[idx]
-          if (activeTurn?.turn_id && ev?.turnId && ev.turnId !== activeTurn.turn_id) continue
-          const occurredAt = ev?.occurredAt
-          if (occurredAt) {
-            const parsed = Date.parse(occurredAt)
-            if (Number.isFinite(parsed)) {
-              lastEvMs = parsed
-              break
-            }
-          }
-        }
-        const silentSec =
-          isClockSynced && Number.isFinite(lastEvMs)
-            ? Math.max(0, Math.floor((nowMs - lastEvMs) / 1000))
-            : 0
-
-        if (detail && detail.trim()) {
-          subtitle = detail.trim()
+        if (effectiveReleaseStatus === 'failed') {
+          subtitle = 'Não deu pra soltar agora'
         } else {
-          let latestTool: ConversationActivityEvent | null = null
+          let lastEvMs = Number.NaN
           for (let idx = mainEvents.length - 1; idx >= 0; idx -= 1) {
             const ev = mainEvents[idx]
-            if (activeTurn?.turn_id && ev.turnId && ev.turnId !== activeTurn.turn_id) continue
-            if (
-              ev.type?.startsWith('context.') ||
-              ev.type?.startsWith('agent.') ||
-              ev.kind === 'message' ||
-              ev.kind === 'agent' ||
-              ev.type === 'process.exited'
-            ) {
-              continue
-            }
-            if (ev.kind === 'tool' || ev.type === 'tool.started' || ev.type === 'tool.progressed') {
-              latestTool = ev
-              break
+            if (activeTurn?.turn_id && ev?.turnId && ev.turnId !== activeTurn.turn_id) continue
+            const occurredAt = ev?.occurredAt
+            if (occurredAt) {
+              const parsed = Date.parse(occurredAt)
+              if (Number.isFinite(parsed)) {
+                lastEvMs = parsed
+                break
+              }
             }
           }
-          if (
-            latestTool &&
-            (latestTool.state === 'working' ||
-              latestTool.state === 'waiting_tool' ||
-              latestTool.type === 'tool.started' ||
-              latestTool.type === 'tool.progressed')
-          ) {
-            const raw = (
-              latestTool.description ||
-              latestTool.summary ||
-              latestTool.label ||
-              latestTool.toolName ||
-              ''
-            ).trim()
-            subtitle = raw ? raw.slice(0, 88) : 'Executando ferramenta…'
-          } else if (subCount > 0) {
-            subtitle = `${subCount} ${subCount === 1 ? 'subagente trabalhando' : 'subagentes trabalhando'}`
-          } else if (silentSec >= 20) {
-            subtitle = `Aguardando resposta do modelo (${formatLiveDuration(silentSec)})`
+          const silentSec =
+            isClockSynced && Number.isFinite(lastEvMs)
+              ? Math.max(0, Math.floor((nowMs - lastEvMs) / 1000))
+              : 0
+
+          if (detail && detail.trim()) {
+            subtitle = detail.trim()
           } else {
-            subtitle = 'Em andamento'
+            let latestTool: ConversationActivityEvent | null = null
+            for (let idx = mainEvents.length - 1; idx >= 0; idx -= 1) {
+              const ev = mainEvents[idx]
+              if (activeTurn?.turn_id && ev.turnId && ev.turnId !== activeTurn.turn_id) continue
+              if (
+                ev.type?.startsWith('context.') ||
+                ev.type?.startsWith('agent.') ||
+                ev.kind === 'message' ||
+                ev.kind === 'agent' ||
+                ev.type === 'process.exited'
+              ) {
+                continue
+              }
+              if (ev.kind === 'tool' || ev.type === 'tool.started' || ev.type === 'tool.progressed') {
+                latestTool = ev
+                break
+              }
+            }
+            if (
+              latestTool &&
+              (latestTool.state === 'working' ||
+                latestTool.state === 'waiting_tool' ||
+                latestTool.type === 'tool.started' ||
+                latestTool.type === 'tool.progressed')
+            ) {
+              const raw = (
+                latestTool.description ||
+                latestTool.summary ||
+                latestTool.label ||
+                latestTool.toolName ||
+                ''
+              ).trim()
+              subtitle = raw ? raw.slice(0, 88) : 'Executando ferramenta…'
+            } else if (subCount > 0) {
+              subtitle = `${subCount} ${subCount === 1 ? 'subagente trabalhando' : 'subagentes trabalhando'}`
+            } else if (silentSec >= 20) {
+              subtitle = `Aguardando resposta do modelo (${formatLiveDuration(silentSec)})`
+            } else {
+              subtitle = 'Em andamento'
+            }
           }
         }
       }
@@ -531,11 +556,13 @@ export function ChatLiveStatusBar({
     }
 
     return { tone, title, subtitle, elapsedText, showReleaseToBackground }
-  }, [activeTurn, conversation, detail, fallbackStartMs, hasActiveBackgroundWait, isClockSynced, mainEvents, mode, nowMs, onReleaseToBackground, pendingApprovalCount, running, stopping, subCount, waitingUser])
+  }, [activeTurn, conversation, detail, effectiveReleaseStatus, fallbackStartMs, hasActiveBackgroundWait, isClockSynced, mainEvents, mode, nowMs, onReleaseToBackground, pendingApprovalCount, running, stopping, subCount, waitingUser])
 
   if (!derived) return null
 
   const { tone, title, subtitle, elapsedText, showReleaseToBackground } = derived
+  const isReleasing = running && effectiveReleaseStatus === 'releasing'
+  const isReleaseFailed = running && effectiveReleaseStatus === 'failed'
   const isMainFinished = !running && !stopping
   const subagentChipLabel = isMainFinished
     ? subagentDisplayMode === 'inline'
@@ -548,6 +575,7 @@ export function ChatLiveStatusBar({
       className={`chat-live-status is-${tone}`}
       data-testid="chat-live-status-bar"
       data-status-tone={tone}
+      data-release-status={running ? effectiveReleaseStatus : 'idle'}
       role="status"
       aria-live="polite"
       aria-label="Status da execução"
@@ -563,7 +591,7 @@ export function ChatLiveStatusBar({
               ·
             </span>
             <span
-              className="chat-live-status__detail"
+              className={`chat-live-status__detail${isReleaseFailed ? ' is-release-failed' : ''}`}
               data-testid="chat-live-status-detail"
               title={subtitle}
             >
@@ -578,11 +606,11 @@ export function ChatLiveStatusBar({
             type="button"
             className="chat-live-status__action-btn"
             data-testid="release-to-background-btn"
-            disabled={releasingToBackground}
+            disabled={isReleasing || releasingToBackground}
             onClick={() => void onReleaseToBackground?.()}
             title="Liberar o chat agora e deixar os subagentes rodando em segundo plano"
           >
-            {releasingToBackground ? 'Movendo…' : 'Jogar pro 2º plano'}
+            {isReleasing || releasingToBackground ? 'Soltando…' : 'Jogar pro 2º plano'}
           </button>
         )}
         {connection === 'degraded' && (

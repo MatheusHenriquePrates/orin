@@ -31,6 +31,7 @@ logger = logging.getLogger("agentos.agentic.background_agents")
 BackgroundAgentStatus = Literal["running", "stalled", "interrupted", "completed", "failed", "stopped"]
 
 POLL_WAIT_SECONDS = 0.2
+MAX_STRUCTURED_OUTPUT_NOTIFICATION_CHARS = 16_384
 
 
 def extract_report_summary(text: str) -> str:
@@ -62,15 +63,23 @@ def format_subagent_notifications(
 ) -> str:
     blocks: list[str] = []
     for entry in finished:
-        summary_line = (entry.summary or f"Status: {entry.status}").replace(
-            "</subagent-finished>", "<\\/subagent-finished>"
-        )
         aid = _escape_attr(entry.agent_id)
         name = _escape_attr(entry.name)
         status = _escape_attr(entry.status)
+        if entry.structured_output:
+            safe_json = (
+                entry.structured_output
+                .replace("</structured-output>", "<\\/structured-output>")
+                .replace("</subagent-finished>", "<\\/subagent-finished>")
+            )
+            body = f"<structured-output>\n{safe_json}\n</structured-output>"
+        else:
+            body = (entry.summary or f"Status: {entry.status}").replace(
+                "</subagent-finished>", "<\\/subagent-finished>"
+            )
         blocks.append(
             f'<subagent-finished agent_id="{aid}" name="{name}" status="{status}">'
-            f"{summary_line}\nRelatório: {entry.output_file}</subagent-finished>"
+            f"{body}\nRelatório: {entry.output_file}</subagent-finished>"
         )
     if still_running:
         names = ", ".join(f"{e.name} ({e.agent_id})" for e in still_running)
@@ -141,6 +150,7 @@ class BackgroundAgentEntry:
     callback_fired: bool = field(default=False, repr=False)
     run_id: str = field(default_factory=lambda: uuid4().hex[:12], repr=False)
     worktree_path: str | None = None
+    structured_output: str | None = None
     # Whether it started with the person's authority (its parent had it and it is no pipeline step): its wake turn
     # inherits the authority only then (permissions/wake_origin.py).
     person_authority: bool = field(default=False, repr=False)
@@ -165,6 +175,7 @@ class BackgroundAgentRegistry:
         self._release_requested: set[str] = set()
         self._active_waiters: dict[str, int] = {}
         self._active_turns: dict[str, int] = {}
+        self._releasable_turns: dict[str, int] = {}
         self._histories: dict[tuple[str, str], list[dict[str, Any]]] = {}
         self._executors: dict[str, ThreadPoolExecutor] = {}
         self._progress_trackers: dict[str, Any] = {}
@@ -247,15 +258,28 @@ class BackgroundAgentRegistry:
                 self._executors[conv_key] = pool
             return pool, pool.submit(fn, *args, **kwargs)
 
-    def begin_turn(self, conversation_id: str) -> None:
+    def begin_turn(self, conversation_id: str, *, releasable: bool = True) -> None:
         conv_id = str(conversation_id or "")
         if not conv_id:
             return
+        first_active = False
+        first_releasable = False
         with self._cond:
-            self._active_turns[conv_id] = self._active_turns.get(conv_id, 0) + 1
+            prev = self._active_turns.get(conv_id, 0)
+            self._active_turns[conv_id] = prev + 1
+            first_active = prev == 0
+            if releasable:
+                prev_rel = self._releasable_turns.get(conv_id, 0)
+                self._releasable_turns[conv_id] = prev_rel + 1
+                first_releasable = prev_rel == 0
             self._callbacks.pop(conv_id, None)
             self._held_for_person.discard(conv_id)
             self._release_requested.discard(conv_id)
+        if first_active:
+            # Drop any stale release request from a prior turn before announcing this turn alive.
+            subagent_bridge.take_release(conv_id)
+        if first_releasable:
+            subagent_bridge.mark_turn_active(conv_id)
 
     def _maybe_retire_executor_locked(self, conv_id: str) -> ThreadPoolExecutor | None:
         if not conv_id:
@@ -272,13 +296,29 @@ class BackgroundAgentRegistry:
         if not conv_id:
             return
         retired: ThreadPoolExecutor | None = None
+        last_ended = False
+        last_releasable = False
         with self._cond:
             cur = self._active_turns.get(conv_id, 0)
             if cur <= 1:
                 self._active_turns.pop(conv_id, None)
+                self._release_requested.discard(conv_id)
+                last_ended = True
                 retired = self._maybe_retire_executor_locked(conv_id)
             else:
                 self._active_turns[conv_id] = cur - 1
+            rel_cur = self._releasable_turns.get(conv_id, 0)
+            if rel_cur <= 1:
+                if rel_cur == 1:
+                    last_releasable = True
+                self._releasable_turns.pop(conv_id, None)
+            else:
+                self._releasable_turns[conv_id] = rel_cur - 1
+        if last_releasable or last_ended:
+            # Clear active-turn marker first so another process cannot plant a fresh stale release.
+            subagent_bridge.unmark_turn_active(conv_id)
+        if last_ended:
+            subagent_bridge.take_release(conv_id)
         if retired is not None:
             retired.shutdown(wait=False)
 
@@ -290,6 +330,7 @@ class BackgroundAgentRegistry:
         retired: ThreadPoolExecutor | None = None
         with self._cond:
             self._active_turns.pop(conv_id, None)
+            self._releasable_turns.pop(conv_id, None)
             self._held_for_person.discard(conv_id)
             self._callbacks.pop(conv_id, None)
             self._health_callbacks.pop(conv_id, None)
@@ -301,6 +342,8 @@ class BackgroundAgentRegistry:
                 self._by_id.pop(aid, None)
                 self._histories.pop((conv_id, aid), None)
             retired = self._executors.pop(conv_id, None)
+        subagent_bridge.unmark_turn_active(conv_id)
+        subagent_bridge.take_release(conv_id)
         if retired is not None:
             retired.shutdown(wait=False)
 
@@ -380,12 +423,12 @@ class BackgroundAgentRegistry:
             return False
         with self._cond:
             had_waiter = self._active_waiters.get(conv_id, 0) > 0
-            has_active_turn = self._active_turns.get(conv_id, 0) > 0
+            has_active_turn = self._releasable_turns.get(conv_id, 0) > 0
             if had_waiter or has_active_turn:
                 self._release_requested.add(conv_id)
                 self._cond.notify_all()
-        # The turn usually waits in another process (the API and the agent do not share memory).
-        return subagent_bridge.ask_release(conv_id) or had_waiter
+        # The turn usually runs in another process (the API and the agent do not share memory).
+        return subagent_bridge.ask_release(conv_id) or had_waiter or has_active_turn
 
     def clear_release_request(self, conversation_id: str) -> None:
         """Clear any pending release-to-background flag for ``conversation_id`` (e.g. when switching to inline)."""
@@ -512,7 +555,15 @@ class BackgroundAgentRegistry:
         except Exception:  # noqa: BLE001
             logger.debug("watchdog activity recorder failed for %s", agent_id, exc_info=True)
 
-    def finish(self, agent_id: str, status: str, summary: str, *, conversation_id: str | None = None) -> None:
+    def finish(
+        self,
+        agent_id: str,
+        status: str,
+        summary: str,
+        *,
+        conversation_id: str | None = None,
+        structured_output: str | None = None,
+    ) -> None:
         clean_id = str(agent_id or "")
         callbacks_to_run: list[Callable[[BackgroundAgentEntry], None]] = []
         entry: BackgroundAgentEntry | None = None
@@ -526,6 +577,11 @@ class BackgroundAgentRegistry:
             entry.status = _normalize_status(status)
             entry.finished_at = time.monotonic()
             entry.summary = extract_report_summary(summary)
+            clean_structured = str(structured_output).strip() if isinstance(structured_output, str) else ""
+            if clean_structured and len(clean_structured) <= MAX_STRUCTURED_OUTPUT_NOTIFICATION_CHARS:
+                entry.structured_output = clean_structured
+            else:
+                entry.structured_output = None
             retired_pool = self._maybe_retire_executor_locked(entry.conversation_id)
             is_problem = entry.status in {"failed", "interrupted"}
             held = entry.conversation_id in self._held_for_person
@@ -750,6 +806,7 @@ class BackgroundAgentRegistry:
             self._held_for_person.clear()
             self._active_waiters.clear()
             self._active_turns.clear()
+            self._releasable_turns.clear()
             self._histories.clear()
             self._progress_trackers.clear()
             pools = list(self._executors.values())

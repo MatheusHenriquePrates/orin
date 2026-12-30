@@ -968,9 +968,9 @@ def test_release_flag_requires_active_turn_or_waiter_and_runtime_passes_engine(
     assert reg.request_release_to_background("conv-idle") is False
     assert reg.is_release_requested("conv-idle") is False
 
-    # With active turn, it sets the flag and clear_release_request removes it
+    # With active turn, it sets the flag and returns True; clear_release_request removes it
     reg.begin_turn("conv-active")
-    assert reg.request_release_to_background("conv-active") is False  # no waiter yet
+    assert reg.request_release_to_background("conv-active") is True
     assert reg.is_release_requested("conv-active") is True
     reg.clear_release_request("conv-active")
     assert reg.is_release_requested("conv-active") is False

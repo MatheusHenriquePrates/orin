@@ -740,4 +740,136 @@ html[data-chat-font="large"] .composer__input {
   background: var(--orin-warn);
 }
 
+/* ---------- 8. Main-Agent Discreet Steps Summary (Background Mode) ---------- */
+
+.main-steps-summary {
+  width: 100%;
+  margin: 4px 0;
+  border-radius: var(--orin-r-8);
+  border: var(--orin-border-w) solid var(--orin-border-subtle);
+  background: var(--orin-surface-translucent);
+  color: var(--orin-text-secondary);
+  font-size: var(--orin-font-code, 12px);
+  line-height: 1.3;
+  box-sizing: border-box;
+}
+
+.main-steps-summary.is-running {
+  border-color: var(--orin-warn-border);
+  background: var(--orin-surface-2);
+}
+
+.main-steps-summary.is-open {
+  border-color: var(--orin-border);
+}
+
+.main-steps-summary__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 10px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  box-sizing: border-box;
+  border-radius: var(--orin-r-8);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.main-steps-summary__toggle::-webkit-details-marker {
+  display: none;
+}
+
+.main-steps-summary__toggle::marker {
+  content: '';
+}
+
+.main-steps-summary__toggle:hover {
+  background: var(--orin-surface-hover);
+  color: var(--orin-text-primary);
+}
+
+.main-steps-summary__toggle:focus-visible {
+  outline: 2px solid var(--orin-accent);
+  outline-offset: -2px;
+}
+
+.main-steps-summary__left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.main-steps-summary__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--orin-r-pill);
+  flex: 0 0 auto;
+  background: var(--orin-success);
+}
+
+.main-steps-summary.is-running .main-steps-summary__dot {
+  background: var(--orin-warn);
+}
+
+.main-steps-summary.is-warn .main-steps-summary__dot {
+  background: var(--orin-warn);
+}
+
+.main-steps-summary__prefix {
+  font-weight: var(--orin-font-weight-semibold, 600);
+  color: var(--orin-text-primary);
+  flex-shrink: 0;
+}
+
+.main-steps-summary.is-running .main-steps-summary__prefix {
+  color: var(--orin-warn);
+}
+
+.main-steps-summary__sep {
+  color: var(--orin-text-muted);
+  flex-shrink: 0;
+}
+
+.main-steps-summary__count {
+  color: var(--orin-text-secondary);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.main-steps-summary__last {
+  color: var(--orin-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.main-steps-summary__action {
+  flex: 0 0 auto;
+  font-family: var(--orin-font-mono);
+  font-size: var(--orin-font-caption, 11px);
+  color: var(--orin-text-muted);
+  white-space: nowrap;
+}
+
+.main-steps-summary__toggle:hover .main-steps-summary__action {
+  color: var(--orin-text-primary);
+}
+
+.main-steps-summary__body {
+  padding: 6px 10px 8px;
+  border-top: var(--orin-border-w) solid var(--orin-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 

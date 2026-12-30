@@ -559,6 +559,7 @@ def build_system_prompt(
     effective_response_language: str = "auto",
     response_language_auto_match: bool | None = None,
     orin_pc_linked: bool = False,
+    subagent_mode: str = "inline",
     **_extra_kwargs: object,
 ) -> tuple[str, str]:
     from agentos.agentic.tools.public_names import public_name
@@ -662,6 +663,13 @@ def build_system_prompt(
             *(f"- {note}" for note in environment_notes(environment)),
         ]
     if subagents_enabled:
+        from .background_handoff import SUBAGENT_BACKGROUND_PROMPT_BULLET
+
+        background_subagents_bullet = (
+            SUBAGENT_BACKGROUND_PROMPT_BULLET
+            if str(subagent_mode or "").strip().lower() == "background"
+            else "- Set `run_in_background=true` on `run_subagent` to launch long-running work asynchronously (several independent `run_subagent` calls in the same response also run in parallel) and inspect or await one with `check_subagent(agent_id=\"...\", wait_seconds=...)` or several at once with `check_subagent(agent_ids=[...], wait_seconds=...)`."
+        )
         lines += [
             "",
             "## Subagents",
@@ -669,7 +677,7 @@ def build_system_prompt(
             "- Omit `model_id` to use the current model. If you supply `model_id`, copy the exact identifier from the favorite model IDs listed below (including the leading `~` when present).",
             "- When two or more delegated parts do not depend on each other, send them together with `ask_agents` or parallel `run_subagent` calls; they run at the same time.",
             "- Every `run_subagent` result includes an `agent_id`. Pass `agent_id` on a follow-up `run_subagent` call to resume that subagent with its full prior context preserved.",
-            "- Set `run_in_background=true` on `run_subagent` to launch long-running work asynchronously (several independent `run_subagent` calls in the same response also run in parallel) and inspect or await one with `check_subagent(agent_id=\"...\", wait_seconds=...)` or several at once with `check_subagent(agent_ids=[...], wait_seconds=...)`.",
+            background_subagents_bullet,
             "- A subagent cannot see this conversation unless `subagent_type=\"fork\"` is used. Put everything it needs in the task text.",
             "- Do not create a subagent for something you can finish yourself in a step or two.",
         ]
@@ -3519,6 +3527,7 @@ class TurnSession:
             character_name=character_name,
             caller=caller,
             pipeline_run_id=pipeline_run_id,
+            _allow_auto_background=False,
         )
 
     def _run_subagent(
@@ -3543,6 +3552,7 @@ class TurnSession:
         budget: Mapping[str, Any] | BudgetLimits | None = None,
         access_mode: str | None = None,
         attachments: Sequence[str] | None = None,
+        _allow_auto_background: bool = True,
     ) -> ToolOutcome:
         if teammate_name and caller is not None and not caller.is_main:
             return ToolOutcome(
@@ -3555,7 +3565,7 @@ class TurnSession:
                 subagent_type, task, description=description, provider=provider, model_id=model_id, effort=effort, isolation=isolation, agent_id=agent_id,
                 run_in_background=run_in_background, hook_cancel=hook_cancel, character_name=character_name, caller=caller,
                 pipeline_run_id=pipeline_run_id, output_schema=output_schema, budget=budget,
-                access_mode=access_mode, attachments=attachments,
+                access_mode=access_mode, attachments=attachments, _allow_auto_background=_allow_auto_background,
             )
         refusal = self._teammate_refusal(teammate_name, team_name)
         if refusal is not None:
@@ -3597,6 +3607,7 @@ class TurnSession:
         budget: Mapping[str, Any] | BudgetLimits | None = None,
         access_mode: str | None = None,
         attachments: Sequence[str] | None = None,
+        _allow_auto_background: bool = True,
     ) -> ToolOutcome:
         try:
             clean_schema = validate_output_schema(output_schema) if output_schema is not None else None
@@ -3644,6 +3655,7 @@ class TurnSession:
             budget=clean_budget,
             requested_access_mode=access_mode,
             attachments=attachments,
+            _allow_auto_background=_allow_auto_background,
         )
 
     @staticmethod
@@ -3743,6 +3755,7 @@ class TurnSession:
         budget: BudgetLimits | None = None,
         requested_access_mode: str | None = None,
         attachments: Sequence[str] | None = None,
+        _allow_auto_background: bool = True,
     ) -> ToolOutcome:
         caller = caller if caller is not None else self._main_caller()
         max_depth = self._subagent_max_depth()
@@ -4258,7 +4271,13 @@ class TurnSession:
                 "builtin_type": builtin_key if builtin_spec is not None else record.get("builtin_type"),
             }
         definition = builtin_spec.get("definition") if builtin_spec is not None else None
-        if run_in_background or (definition is not None and definition.background):
+        force_background = (
+            _allow_auto_background
+            and hook_cancel is None
+            and not bool(routing.get("pipeline_run_id"))
+            and self._auto_background_enabled(caller)
+        )
+        if run_in_background or (definition is not None and definition.background) or force_background:
             conv_id = str(self.turn.get("conversation_id") or "")
             bg_caller = (
                 replace(caller, cancelled=lambda _t: False)
@@ -4316,16 +4335,23 @@ class TurnSession:
                     "subagent_type": builtin_key if builtin_spec is not None else clean,
                     "cancel": cancel,
                     "output_file": output_file,
+                    "pipeline_run_id": routing.get("pipeline_run_id"),
                 }
             # Synchronously refresh parent toolset before returning so SendMessage is visible immediately.
             self._refresh_toolsets_for_children(caller)
+            from .background_handoff import format_background_subagent_started
+
             return ToolOutcome(
                 "succeeded",
                 f"Iniciou {clean} em segundo plano",
-                (
-                    f"Subagent '{clean}' started in the background (agent_id=\"{agent_id}\"). "
-                    f"Continue with independent work or call check_subagent(agent_id=\"{agent_id}\", wait_seconds=...) to inspect or await its report. "
-                    f"When it finishes, its report is also written to {output_file}."
+                format_background_subagent_started(
+                    clean,
+                    agent_id,
+                    output_file,
+                    background_mode=(
+                        self._auto_background_enabled(caller)
+                        and not bool(routing.get("pipeline_run_id"))
+                    ),
                 ),
                 {
                     "agent_id": agent_id,
@@ -5916,11 +5942,20 @@ class TurnSession:
                 else:
                     bg_status = "failed"
                 bg_summary = str((outcome.content or outcome.summary) if outcome is not None else "")
+                structured_json: str | None = None
+                if (
+                    outcome is not None
+                    and outcome.status == "succeeded"
+                    and isinstance(outcome.payload, Mapping)
+                    and "structured_output" in outcome.payload
+                ):
+                    structured_json = str(outcome.content or "").strip() or None
                 BACKGROUND_AGENTS.finish(
                     agent_id,
                     bg_status,
                     bg_summary,
                     conversation_id=str(self.turn.get("conversation_id") or ""),
+                    structured_output=structured_json,
                 )
             self._refresh_toolsets_for_children(kwargs.get("caller"))
         self._teammate_idle(name, str(record.get("team_name") or "team"), outcome, unread=unread)
@@ -6611,7 +6646,31 @@ class TurnSession:
             }
         return None
 
-    def _check_subagent_one(self, agent_id: str, *, wait_seconds: int = 0, caller: SubagentCaller | None = None) -> ToolOutcome:
+    def _auto_background_enabled(self, caller: SubagentCaller | None = None) -> bool:
+        from .background_watchdog import auto_background_mode_active
+
+        engine = (
+            getattr(self.agents_store, "_engine", None)
+            or getattr(self.chat_store, "_engine", None)
+            or getattr(self.store, "_engine", None)
+        )
+        return auto_background_mode_active(
+            self.turn,
+            engine=engine,
+            is_subagent=bool(caller is not None and not caller.is_main),
+            caller=caller,
+        )
+
+    def _check_subagent_one(
+        self,
+        agent_id: str,
+        *,
+        wait_seconds: int = 0,
+        caller: SubagentCaller | None = None,
+        _multi_parent: bool = False,
+    ) -> ToolOutcome:
+        from .background_handoff import BACKGROUND_CHECK_STILL_RUNNING_NOTE
+
         refusal = self._ownership_refusal(str(agent_id), caller)
         if refusal is not None:
             return refusal
@@ -6625,6 +6684,8 @@ class TurnSession:
                 {"agent_id": agent_id, "tool_kind": "agent"},
                 "AGENT_NOT_FOUND",
             )
+        is_pipeline_step = bool(entry.get("pipeline_run_id"))
+        bg_auto = self._auto_background_enabled(caller) and not is_pipeline_step
         future = entry.get("future")
         agent_name = str(entry.get("agent_name") or agent_id)
         if future is None:
@@ -6632,11 +6693,20 @@ class TurnSession:
             output_file = str(entry.get("output_file") or self._agent_output_file(str(agent_id)))
             report_text = str(entry.get("report_text") or "")
             outcome_status = "succeeded" if status != "failed" else "failed"
+            still_running = status in {"running", "stalled"}
             progress = self._progress_payload_for(str(agent_id), fallback_status=status, check_stall=(status == "running"))
+            content = report_text or f"Subagent '{agent_name}' (agent_id=\"{agent_id}\") status: {status}."
+            extra_payload: dict[str, Any] = {}
+            if still_running and not is_pipeline_step:
+                extra_payload["still_running_poll"] = True
+                if bg_auto and not _multi_parent:
+                    content = f"{content} {BACKGROUND_CHECK_STILL_RUNNING_NOTE}"
+                    if wait_seconds > 0:
+                        extra_payload["background_mode_no_wait"] = True
             return ToolOutcome(
                 outcome_status,
                 f"Relatório de {agent_name}",
-                report_text or f"Subagent '{agent_name}' (agent_id=\"{agent_id}\") status: {status}.",
+                content,
                 {
                     **progress,
                     "agent_id": agent_id,
@@ -6646,18 +6716,28 @@ class TurnSession:
                     "background": True,
                     "label": agent_name,
                     "tool_kind": "agent",
+                    **extra_payload,
                 },
                 None if outcome_status == "succeeded" else "SUBAGENT_FAILED",
             )
-        if not future.done() and wait_seconds > 0:
+        skip_wait = bool(bg_auto and wait_seconds > 0)
+        if not future.done() and wait_seconds > 0 and not skip_wait:
             self._wait_subagent_futures([future], float(wait_seconds), caller)
         if not future.done():
             progress = self._progress_payload_for(str(agent_id), fallback_status="running", check_stall=True)
             live_status = "cancelled" if progress.get("state") == "cancelled" else "running"
+            content = f"Subagent '{agent_name}' (agent_id=\"{agent_id}\") is still running in the background."
+            extra_payload = {}
+            if live_status == "running" and not is_pipeline_step:
+                extra_payload["still_running_poll"] = True
+                if bg_auto and not _multi_parent:
+                    content = f"{content} {BACKGROUND_CHECK_STILL_RUNNING_NOTE}"
+                    if skip_wait:
+                        extra_payload["background_mode_no_wait"] = True
             return ToolOutcome(
                 "succeeded",
                 f"{agent_name} ainda em execução",
-                f"Subagent '{agent_name}' (agent_id=\"{agent_id}\") is still running in the background.",
+                content,
                 {
                     **progress,
                     "agent_id": agent_id,
@@ -6666,6 +6746,7 @@ class TurnSession:
                     "background": True,
                     "label": agent_name,
                     "tool_kind": "agent",
+                    **extra_payload,
                 },
             )
         try:
@@ -6728,16 +6809,43 @@ class TurnSession:
                 )
             from agentos.agentic.tools.agents.agent import format_multi_subagent_check
 
+            from .background_handoff import BACKGROUND_CHECK_STILL_RUNNING_NOTE
+
             live_futures = []
+            has_pipeline_target = False
             for aid in ids:
                 entry = self._resolve_subagent_entry(aid, caller)
+                if entry is not None and entry.get("pipeline_run_id"):
+                    has_pipeline_target = True
                 fut = entry.get("future") if entry is not None else None
                 if fut is not None and not fut.done():
                     live_futures.append(fut)
-            if live_futures and wait_seconds > 0:
+            bg_auto = self._auto_background_enabled(caller) and not has_pipeline_target
+            skip_wait = bool(bg_auto and wait_seconds > 0)
+            if live_futures and wait_seconds > 0 and not skip_wait:
                 self._wait_subagent_futures(live_futures, float(wait_seconds), caller)
-            outcomes = [self._check_subagent_one(aid, wait_seconds=0, caller=caller) for aid in ids]
-            return format_multi_subagent_check(ids, outcomes)
+            outcomes = [self._check_subagent_one(aid, wait_seconds=0, caller=caller, _multi_parent=True) for aid in ids]
+            combined = format_multi_subagent_check(ids, outcomes)
+            any_running = any(
+                str(o.payload.get("status") or "").strip().lower() in {"running", "stalled"}
+                for o in outcomes
+            )
+            if any_running and not has_pipeline_target:
+                merged_payload = {**dict(combined.payload), "still_running_poll": True}
+                merged_content = combined.content
+                if bg_auto:
+                    if skip_wait:
+                        merged_payload["background_mode_no_wait"] = True
+                    merged_content = f"{merged_content}\n\n{BACKGROUND_CHECK_STILL_RUNNING_NOTE}"
+                combined = ToolOutcome(
+                    combined.status,
+                    combined.summary,
+                    merged_content,
+                    merged_payload,
+                    combined.error_code,
+                    images=combined.images,
+                )
+            return combined
         return self._check_subagent_one(agent_id, wait_seconds=wait_seconds, caller=caller)
 
     def _subagent_wait_aborted(self, caller: SubagentCaller | None = None) -> bool:
@@ -6752,6 +6860,14 @@ class TurnSession:
                     return True
             except Exception:
                 pass
+        # A main-turn release click frees a main agent waiting in check_subagent at once without affecting subagents.
+        is_main_caller = (caller is None or getattr(caller, "is_main", False)) and not bool(
+            (self.turn or {}).get("is_subagent")
+        )
+        if is_main_caller:
+            conv_id = str((self.turn or {}).get("conversation_id") or "")
+            if conv_id and BACKGROUND_AGENTS.is_release_requested(conv_id):
+                return True
         toolset = getattr(self, "toolset", None)
         if toolset is not None:
             cancel_req = getattr(toolset, "_cancel_requested", None)
@@ -6871,7 +6987,8 @@ class TurnSession:
 
     def _keep_subagents_requested(self) -> bool:
         keep_subagents = bool((self.turn or {}).get("keep_subagents"))
-        if not keep_subagents:
+        turn_id = str((self.turn or {}).get("turn_id") or "")
+        if not keep_subagents and turn_id:
             store_obj = getattr(self, "store", None)
             chat_store_obj = getattr(self, "chat_store", None)
             keep_checker = getattr(store_obj, "keep_subagents_requested", None) or getattr(
@@ -6879,10 +6996,40 @@ class TurnSession:
             )
             if callable(keep_checker):
                 try:
-                    keep_subagents = bool(keep_checker(str((self.turn or {}).get("turn_id") or "")))
+                    keep_subagents = bool(keep_checker(turn_id))
                 except Exception:
                     pass
+        if not keep_subagents and turn_id:
+            from . import subagent_bridge
+
+            engine = (
+                getattr(getattr(self, "chat_store", None), "_engine", None)
+                or getattr(getattr(self, "store", None), "_engine", None)
+                or getattr(getattr(self, "agents_store", None), "_engine", None)
+            )
+            if subagent_bridge.keep_subagents_marked(turn_id, engine=engine):
+                keep_subagents = True
         return keep_subagents
+
+    def _clear_keep_subagents_marker(self) -> None:
+        turn_id = str((self.turn or {}).get("turn_id") or "")
+        if not turn_id:
+            return
+        for cand in (getattr(self, "store", None), getattr(self, "chat_store", None)):
+            cleaner = getattr(cand, "clear_keep_subagents", None)
+            if callable(cleaner):
+                try:
+                    cleaner(turn_id)
+                except Exception:
+                    pass
+        from . import subagent_bridge
+
+        engine = (
+            getattr(getattr(self, "chat_store", None), "_engine", None)
+            or getattr(getattr(self, "store", None), "_engine", None)
+            or getattr(getattr(self, "agents_store", None), "_engine", None)
+        )
+        subagent_bridge.clear_keep_subagents(turn_id, engine=engine)
 
     def close_background_subagents(self) -> None:
         # W5: the turn's language servers stop with its background work.
@@ -6955,6 +7102,7 @@ class TurnSession:
         ):
             self._ensure_background_wakers(conv_id)
             BACKGROUND_AGENTS.on_finish(conv_id, self._subagent_waker(conv_id))
+        self._clear_keep_subagents_marker()
 
     def _ask_agents(self, requests: list[Mapping[str, str]], *, caller: SubagentCaller | None = None) -> ToolOutcome:
         """Run several independent delegations at once.
@@ -6991,14 +7139,60 @@ class TurnSession:
             outcomes = list(pool.map(run_request, pending))
         failures = [outcome for outcome in outcomes if outcome.status != "succeeded"]
         succeeded_count = len(outcomes) - len(failures)
-        body = "\n\n---\n\n".join(f"{name}:\n{outcome.content}" for (name, _), outcome in zip(pending, outcomes))
         status = "failed" if failures else "succeeded"
+        error_code = (
+            None
+            if not failures
+            else "SUBAGENT_LIMIT"
+            if all(item.error_code == "SUBAGENT_LIMIT" for item in failures)
+            else "SUBAGENT_FAILED"
+        )
+        if any(bool(outcome.payload.get("background")) for outcome in outcomes):
+            from .background_handoff import format_background_subagents_batch_started
+
+            bg_mode = self._auto_background_enabled(caller)
+            entries = [
+                (name, outcome.payload, outcome.status, outcome.content)
+                for (name, _), outcome in zip(pending, outcomes)
+            ]
+            body = format_background_subagents_batch_started(entries, background_mode=bg_mode)
+            agent_ids = [
+                str(outcome.payload["agent_id"])
+                for outcome in outcomes
+                if outcome.payload.get("agent_id")
+            ]
+            agents_meta = [
+                {
+                    "agent_id": str(outcome.payload.get("agent_id") or ""),
+                    "agent_name": name,
+                    "status": str(outcome.payload.get("status") or ("running" if outcome.status == "succeeded" else "failed")),
+                    "output_file": str(outcome.payload.get("output_file") or ""),
+                }
+                for (name, _), outcome in zip(pending, outcomes)
+            ]
+            return ToolOutcome(
+                status,
+                f"Iniciou {succeeded_count}/{len(outcomes)} subagentes em segundo plano",
+                body,
+                {
+                    "tool_kind": "agent",
+                    "label": ", ".join(name for name, _ in pending)[:120],
+                    "requested": len(outcomes),
+                    "succeeded": succeeded_count,
+                    "background": True,
+                    "status": "running" if succeeded_count > 0 else "failed",
+                    "agent_ids": agent_ids,
+                    "agents": agents_meta,
+                },
+                error_code,
+            )
+        body = "\n\n---\n\n".join(f"{name}:\n{outcome.content}" for (name, _), outcome in zip(pending, outcomes))
         return ToolOutcome(
             status,
             f"{succeeded_count}/{len(outcomes)} subagentes concluíram",
             body,
             {"tool_kind": "agent", "label": ", ".join(name for name, _ in pending)[:120], "requested": len(outcomes), "succeeded": succeeded_count},
-            None if not failures else "SUBAGENT_LIMIT" if all(item.error_code == "SUBAGENT_LIMIT" for item in failures) else "SUBAGENT_FAILED",
+            error_code,
         )
 
     def _subagent_task(self, record: Mapping[str, object], task: str) -> str:
@@ -8293,7 +8487,13 @@ class TurnSession:
             return ""
         self._hook_agent_running = True
         try:
-            outcome = self._run_subagent(clean_agent, prompt, description="Hook de verificação", hook_cancel=cancel)
+            outcome = self._run_subagent(
+                clean_agent,
+                prompt,
+                description="Hook de verificação",
+                hook_cancel=cancel,
+                _allow_auto_background=False,
+            )
             return str(getattr(outcome, "content", "") or "")
         except Exception:  # noqa: BLE001 - a failed verifier is a missing verdict
             return ""
@@ -9010,6 +9210,7 @@ class TurnSession:
             "keep": bool(options.keep_coding_instructions) if options is not None else True,
             # Fase 2: total autonomy changes the "Safety and reversibility" section, so switching into or out of it re-renders.
             "total_autonomy": bool(options is not None and options.total_autonomy),
+            "subagent_mode": options.subagent_mode if options is not None else "inline",
         }
         return hashlib.sha256(json.dumps(material, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -9096,6 +9297,7 @@ class TurnSession:
             keep_coding_instructions=style.keep_coding_instructions if style is not None else True,
             permission_mode=str(self.permission_mode),
             person_authority=bool(toolset.person_authority),
+            subagent_mode="background" if self._auto_background_enabled() else "inline",
             deferred_tool_names=(
                 toolset.deferred_tool_names
                 if tool_search_enabled() and (self.cli_options is None or self.cli_options.tools is None)
@@ -9948,6 +10150,7 @@ class TurnSession:
             effective_response_language=self.effective_response_language,
             response_language_auto_match=self.response_language_auto_match,
             orin_pc_linked=bool(getattr(self, "_resolve_orin_pc_linked", lambda: False)()),
+            subagent_mode="background" if self._auto_background_enabled() else "inline",
         )
         self._built_system_prompt = prompt
         self._built_volatile_prompt = volatile_prompt

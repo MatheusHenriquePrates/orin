@@ -294,6 +294,49 @@
   cursor: not-allowed;
 }
 
+.agent-map-health-btn.is-danger {
+  --orin-part-button-bg: initial;
+  --orin-part-button-bg-hover: initial;
+  --orin-part-button-color: initial;
+  --orin-part-button-color-hover: initial;
+  --orin-part-button-frame: initial;
+  --orin-part-button-border-color: initial;
+  --orin-part-button-border-color-hover: initial;
+  --orin-part-button-shadow: initial;
+  border-color: var(--orin-danger-border);
+  background: var(--orin-danger-bg);
+  color: var(--orin-danger);
+}
+
+.agent-map-health-btn.is-danger:hover:not(:disabled) {
+  --orin-part-button-bg: initial;
+  --orin-part-button-bg-hover: initial;
+  --orin-part-button-color: initial;
+  --orin-part-button-color-hover: initial;
+  --orin-part-button-frame: initial;
+  --orin-part-button-border-color: initial;
+  --orin-part-button-border-color-hover: initial;
+  --orin-part-button-shadow: initial;
+  background: var(--orin-danger);
+  border-color: var(--orin-danger);
+  color: var(--orin-ui-danger-ink);
+}
+
+.agent-map-health-btn.is-danger.is-confirming {
+  --orin-part-button-bg: initial;
+  --orin-part-button-bg-hover: initial;
+  --orin-part-button-color: initial;
+  --orin-part-button-color-hover: initial;
+  --orin-part-button-frame: initial;
+  --orin-part-button-border-color: initial;
+  --orin-part-button-border-color-hover: initial;
+  --orin-part-button-shadow: initial;
+  background: var(--orin-danger);
+  border-color: var(--orin-danger);
+  color: var(--orin-ui-danger-ink);
+  font-weight: var(--orin-font-weight-semibold);
+}
+
 .agent-map-health-banner {
   display: flex;
   align-items: center;

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiClient } from '../../../api/client'
@@ -2107,5 +2107,271 @@ describe('AgentMapPopover & Composer integration', () => {
     // 4. role is shown only when nothing else exists; distinct name keeps the type pill visible
     expect(roleOnlyCard).toHaveTextContent(auditorRoleCopy)
     expect(roleOnlyCard.querySelector('.agent-map-badge')).toHaveTextContent('revisor-antigravity')
+  })
+
+  it('hides "Parar todos" when no subagent is running, even while Main is running', async () => {
+    const fetchImpl = vi.fn<typeof fetch>((input) => {
+      const url = String(input)
+      if (url.endsWith('/agent-runs')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              conversation_id: 'conv_idle_subs',
+              runs: [
+                {
+                  agent_id: 'sub_done',
+                  user_id: 'u1',
+                  conversation_id: 'conv_idle_subs',
+                  turn_id: 't1',
+                  parent_agent_id: 'main',
+                  subagent_type: 'revisor-antigravity',
+                  name: 'Revisor',
+                  provider: 'google-antigravity',
+                  model_id: 'gemini-4-neon-xhigh',
+                  state: 'completed',
+                  task_digest: 'Revisão concluída',
+                  tool_calls: 2,
+                  elapsed_seconds: 15,
+                  created_at: '2026-12-30T10:00:00Z',
+                  stalled: false,
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+      }
+      if (url.endsWith('/overview')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              conversation_id: 'conv_idle_subs',
+              title: 'Main rodando sem subagente ativo',
+              state: 'running',
+              agents: [
+                { agent_id: 'main', name: 'Main', role: 'main', parent_agent_id: null, state: 'running' },
+                { agent_id: 'sub_done', name: 'Revisor', role: 'revisor-antigravity', parent_agent_id: 'main', state: 'completed' },
+              ],
+              tools: [],
+              messages: [],
+              errors: [],
+              turns: [],
+              activity_count: 2,
+              duration_seconds: 15,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+      }
+      if (url.endsWith('/background-tasks')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ conversation_id: 'conv_idle_subs', processes: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
+      }
+      return Promise.resolve(new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    })
+    const client = new ApiClient({ fetchImpl, maxAttempts: 1 })
+    const user = userEvent.setup()
+
+    render(<AgentMapPopover client={client} conversationId="conv_idle_subs" running />)
+
+    await user.click(screen.getByTestId('agent-map-trigger'))
+    await screen.findByTestId('agent-map-node-sub_done')
+
+    expect(screen.queryByTestId('agent-map-stop-all')).not.toBeInTheDocument()
+  })
+
+  it('requires inline confirmation ("Parar os N?") reverting in 4s, stops only running subagents without touching Main, and reports failures by name', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const flushAsync = async () => {
+      for (let i = 0; i < 6; i += 1) {
+        await act(async () => {
+          await new Promise<void>((resolve) => {
+            queueMicrotask(resolve)
+          })
+        })
+      }
+    }
+    try {
+      const stopCalls: string[] = []
+      let failAgentId: string | null = null
+      let singleRunningMode = false
+
+      const fetchImpl = vi.fn<typeof fetch>((input, init) => {
+        const url = String(input)
+        const method = init?.method ?? 'GET'
+        if (method === 'POST' && url.includes('/agents/') && url.endsWith('/stop')) {
+          const match = /\/agents\/([^/]+)\/stop$/.exec(url)
+          const agentId = match ? decodeURIComponent(match[1]) : ''
+          stopCalls.push(agentId)
+          if (failAgentId && agentId === failAgentId) {
+            return Promise.resolve(
+              new Response(JSON.stringify({ detail: 'Falha simulada' }), {
+                status: 500,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            )
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ agent_id: agentId, status: 'stopping', control_id: `ctrl_${agentId}` }),
+              { status: 202, headers: { 'Content-Type': 'application/json' } },
+            ),
+          )
+        }
+        if (url.endsWith('/agent-runs')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                conversation_id: 'conv_stop_all',
+                runs: [
+                  {
+                    agent_id: 'sub_a',
+                    user_id: 'u1',
+                    conversation_id: 'conv_stop_all',
+                    turn_id: 't1',
+                    parent_agent_id: 'main',
+                    subagent_type: 'executor-antigravity',
+                    name: 'Executor-Alpha',
+                    state: 'running',
+                    task_digest: 'Rodando testes',
+                    tool_calls: 3,
+                    elapsed_seconds: 20,
+                    created_at: '2026-12-30T10:00:00Z',
+                    stalled: false,
+                  },
+                  {
+                    agent_id: 'sub_b',
+                    user_id: 'u1',
+                    conversation_id: 'conv_stop_all',
+                    turn_id: 't1',
+                    parent_agent_id: 'main',
+                    subagent_type: 'explore',
+                    name: 'Pesquisador-Beta',
+                    state: singleRunningMode ? 'stopped' : 'running',
+                    health: singleRunningMode ? 'stopped' : 'stalled',
+                    task_digest: 'Analisando logs',
+                    tool_calls: 5,
+                    elapsed_seconds: 210,
+                    created_at: '2026-12-30T10:00:01Z',
+                    stalled: !singleRunningMode,
+                    idle_seconds: singleRunningMode ? null : 185,
+                  },
+                  {
+                    agent_id: 'sub_done',
+                    user_id: 'u1',
+                    conversation_id: 'conv_stop_all',
+                    turn_id: 't1',
+                    parent_agent_id: 'main',
+                    subagent_type: 'revisor-antigravity',
+                    name: 'Revisor-Concluido',
+                    state: 'completed',
+                    task_digest: 'Já terminou',
+                    tool_calls: 1,
+                    elapsed_seconds: 10,
+                    created_at: '2026-12-30T09:59:00Z',
+                    stalled: false,
+                  },
+                ],
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          )
+        }
+        if (url.endsWith('/overview')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                conversation_id: 'conv_stop_all',
+                title: 'Sessão com múltiplos subagentes',
+                state: 'running',
+                agents: [
+                  { agent_id: 'main', name: 'Main', role: 'main', parent_agent_id: null, state: 'running' },
+                ],
+                tools: [],
+                messages: [],
+                errors: [],
+                turns: [],
+                activity_count: 8,
+                duration_seconds: 220,
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          )
+        }
+        if (url.endsWith('/background-tasks')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ conversation_id: 'conv_stop_all', processes: [] }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          )
+        }
+        return Promise.resolve(new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      })
+      const client = new ApiClient({ fetchImpl, maxAttempts: 1 })
+
+      render(<AgentMapPopover client={client} conversationId="conv_stop_all" running />)
+
+      fireEvent.click(screen.getByTestId('agent-map-trigger'))
+      await flushAsync()
+
+      const stopAllBtn = screen.getByTestId('agent-map-stop-all')
+      expect(stopAllBtn).toHaveTextContent('Parar todos')
+
+      // 1st click arms confirmation without stopping yet
+      fireEvent.click(stopAllBtn)
+      expect(stopAllBtn).toHaveTextContent('Parar os 2?')
+      expect(stopCalls).toEqual([])
+
+      // Reverts automatically after 4 seconds if not confirmed
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3900)
+      })
+      expect(stopAllBtn).toHaveTextContent('Parar os 2?')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200)
+      })
+      expect(stopAllBtn).toHaveTextContent('Parar todos')
+      expect(stopCalls).toEqual([])
+
+      // 1st + 2nd click within 4s stops only the 2 running subagents (never Main nor completed)
+      fireEvent.click(stopAllBtn)
+      expect(stopAllBtn).toHaveTextContent('Parar os 2?')
+      fireEvent.click(stopAllBtn)
+      await flushAsync()
+
+      expect(stopCalls.sort()).toEqual(['sub_a', 'sub_b'])
+      expect(stopCalls).not.toContain('main')
+      expect(stopCalls).not.toContain('sub_done')
+      expect(screen.getByTestId('agent-map-health-feedback')).toHaveTextContent(
+        'Sinal de parada enviado para 2 subagentes.',
+      )
+
+      // Partial failure reports which subagent failed to stop
+      stopCalls.length = 0
+      failAgentId = 'sub_b'
+      fireEvent.click(screen.getByTestId('agent-map-stop-all'))
+      expect(screen.getByTestId('agent-map-stop-all')).toHaveTextContent('Parar os 2?')
+      fireEvent.click(screen.getByTestId('agent-map-stop-all'))
+      await flushAsync()
+
+      const feedback = screen.getByTestId('agent-map-health-feedback')
+      expect(feedback).toHaveTextContent('Pesquisador-Beta')
+      expect(feedback).not.toHaveTextContent('Executor-Alpha')
+
+      // Single running subagent shows singular confirmation ("Parar 1?")
+      failAgentId = null
+      singleRunningMode = true
+      fireEvent.click(screen.getByRole('button', { name: 'Atualizar mapa de agentes' }))
+      await flushAsync()
+      fireEvent.click(screen.getByTestId('agent-map-stop-all'))
+      expect(screen.getByTestId('agent-map-stop-all')).toHaveTextContent('Parar 1?')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

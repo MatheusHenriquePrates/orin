@@ -115,6 +115,7 @@ def isolated_cli_note(
     adapter_name: str | None = None,
     access_mode: str = "full",
     allowed_media_files: Sequence[str | Path] = (),
+    subagent_background_mode: bool = False,
 ) -> str:
     """Tells the model that the CLI's own sandbox/cwd notes do not limit it, and what Orin's tools may do.
 
@@ -191,13 +192,23 @@ def isolated_cli_note(
         )
         return f"{base_note}\n\n{adapter_section}"
     if adapter_slug == "antigravity":
-        adapter_section = (
-            "## Parallel subagents on this CLI\n"
-            "This CLI runs tool calls one at a time, so two Agent (run_subagent) calls in one response still run one after the other. "
-            "To run subagents at the same time, call Agent with run_in_background=true for each one (each returns at once with an agent_id), "
-            "then wait for all of them with CheckSubagent (check_subagent) passing agent_ids=[...] and wait_seconds, or, as the main agent, "
-            "end your message: Orin waits for background subagents and gives you their reports in this same turn."
-        )
+        if subagent_background_mode:
+            from agentos.agentic.background_handoff import BACKGROUND_MODES_RULE
+
+            adapter_section = (
+                "## Parallel subagents on this CLI\n"
+                "This CLI runs tool calls one at a time, so two Agent (run_subagent) calls in one response still run one after the other. "
+                "To run subagents at the same time, call Agent for each one (each returns at once with an agent_id). "
+                f"{BACKGROUND_MODES_RULE}"
+            )
+        else:
+            adapter_section = (
+                "## Parallel subagents on this CLI\n"
+                "This CLI runs tool calls one at a time, so two Agent (run_subagent) calls in one response still run one after the other. "
+                "To run subagents at the same time, call Agent with run_in_background=true for each one (each returns at once with an agent_id), "
+                "then wait for all of them with CheckSubagent (check_subagent) passing agent_ids=[...] and wait_seconds, or, as the main agent, "
+                "end your message: Orin waits for background subagents and gives you their reports in this same turn."
+            )
         return f"{base_note}\n\n{adapter_section}"
     return base_note
 
@@ -212,6 +223,7 @@ def with_isolated_cli_note(
     adapter_name: str | None = None,
     access_mode: str = "full",
     allowed_media_files: Sequence[str | Path] = (),
+    subagent_background_mode: bool = False,
 ) -> str:
     note = isolated_cli_note(
         server_name,
@@ -221,6 +233,7 @@ def with_isolated_cli_note(
         adapter_name=adapter_name,
         access_mode=access_mode,
         allowed_media_files=allowed_media_files,
+        subagent_background_mode=subagent_background_mode,
     )
     base = str(system_prompt or "").rstrip()
     if note in base:
@@ -431,6 +444,7 @@ class NativeTurnRequest:
     # Per-profile server sandbox context (WS1.5). None in local mode preserves host behavior.
     user_id: str | None = None
     sandbox_runner: Any | None = None
+    subagent_background_mode: bool = False
 
 
 _SANDBOX_MCP_LOOPBACK_PORT: int = 49291
@@ -2258,6 +2272,7 @@ def start_native_turn_for_provider(
             adapter_name=str(getattr(adapter, "name", "") or ""),
             access_mode=eff_access_mode,
             allowed_media_files=resolved_allowed_media_files,
+            subagent_background_mode=bool(getattr(request, "subagent_background_mode", False)),
         )
         prior_history = str(request.prior_history or "").strip()
         if prior_history:

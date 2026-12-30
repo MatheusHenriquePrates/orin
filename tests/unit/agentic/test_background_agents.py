@@ -49,7 +49,10 @@ def _session(tmp_path: Path, child) -> tuple[TurnSession, object]:
 
 
 def test_a_background_agent_writes_its_report_to_an_output_file(tmp_path: Path) -> None:
+    from agentos.agentic.background_watchdog import set_subagent_mode
+
     session, engine = _session(tmp_path, _QuickChild())
+    set_subagent_mode(TURN["conversation_id"], "inline", engine=engine)
     try:
         started = session._run_subagent(subagent_type="general-purpose", task="Summarise", run_in_background=True)
         assert started.status == "succeeded", started.content
@@ -64,8 +67,11 @@ def test_a_background_agent_writes_its_report_to_an_output_file(tmp_path: Path) 
 
 
 def test_taskstop_stops_a_running_background_agent(tmp_path: Path) -> None:
+    from agentos.agentic.background_watchdog import set_subagent_mode
+
     child = _EndlessChild()
     session, engine = _session(tmp_path, child)
+    set_subagent_mode(TURN["conversation_id"], "inline", engine=engine)
     try:
         started = session._run_subagent(subagent_type="general-purpose", task="Loop", run_in_background=True)
         agent_id = started.payload["agent_id"]
@@ -86,7 +92,10 @@ def test_taskstop_stops_a_running_background_agent(tmp_path: Path) -> None:
 
 
 def test_stopping_an_unknown_or_finished_agent_says_so(tmp_path: Path) -> None:
+    from agentos.agentic.background_watchdog import set_subagent_mode
+
     session, engine = _session(tmp_path, _QuickChild())
+    set_subagent_mode(TURN["conversation_id"], "inline", engine=engine)
     try:
         assert session._stop_background_subagent("agent:nope").status == "failed"
         started = session._run_subagent(subagent_type="general-purpose", task="Quick", run_in_background=True)
@@ -278,6 +287,9 @@ def test_session_b_check_subagent_reads_completed_agent_from_session_a(tmp_path:
             workspace_root=tmp_path,
             child_provider_factory=lambda _model: _DelayedChild(),
         )
+        from agentos.agentic.background_watchdog import set_subagent_mode
+
+        set_subagent_mode(TURN["conversation_id"], "inline", engine=engine)
         done = session_b._check_subagent(agent_id, wait_seconds=10)
         assert done.status == "succeeded", done.content
         assert done.payload["status"] == "completed"

@@ -378,7 +378,13 @@ class MonitorTools:
             seen = len(task.lines) + task.dropped
             if block and task.status == "running":
                 deadline = time.monotonic() + max(0, min(int(wait_seconds or 0), 600))
-                while task.status == "running" and len(task.lines) + task.dropped == seen and time.monotonic() < deadline and not self._cancel_requested():
+                while (
+                    task.status == "running"
+                    and len(task.lines) + task.dropped == seen
+                    and time.monotonic() < deadline
+                    and not self._cancel_requested()
+                    and not (callable(getattr(self, "_release_to_background_requested", None)) and self._release_to_background_requested())
+                ):
                     task.changed.wait(0.25)
             text = "\n".join(task.lines)
             status, dropped = task.status, task.dropped

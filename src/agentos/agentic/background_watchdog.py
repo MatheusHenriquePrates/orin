@@ -15,7 +15,7 @@ This module provides:
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 import json
 import logging
@@ -39,6 +39,8 @@ SubagentDisplayMode = Literal["background", "inline"]
 SubagentHealthStatus = Literal["healthy", "slow", "stalled", "failed", "completed", "stopped", "idle"]
 
 VALID_SUBAGENT_MODES: frozenset[str] = frozenset({"background", "inline"})
+DEFAULT_SUBAGENT_MODE_LOCK: SubagentDisplayMode = "background"
+_UNLOCKED_LOCK_VALUES: frozenset[str] = frozenset({"off", "0", "false", "no", "none", "unlocked"})
 DEFAULT_WATCHDOG_POLL_SECONDS = 15.0
 DEFAULT_STALL_SECONDS = 180.0
 DEFAULT_TOOL_STALL_SECONDS = 360.0
@@ -78,12 +80,97 @@ def _env_float(name: str, default: float, *, minimum: float = 0.05) -> float:
     return max(minimum, value)
 
 
+def locked_subagent_mode() -> SubagentDisplayMode | None:
+    """Return the build-locked subagent display mode, or ``None`` when unlocked via ``ORIN_SUBAGENT_MODE_LOCKED=off``."""
+    raw = os.getenv("ORIN_SUBAGENT_MODE_LOCKED")
+    if raw is None:
+        return DEFAULT_SUBAGENT_MODE_LOCK
+    clean = raw.strip().lower()
+    if not clean:
+        return DEFAULT_SUBAGENT_MODE_LOCK
+    if clean in _UNLOCKED_LOCK_VALUES:
+        return None
+    if clean == "inline":
+        return "inline"
+    return "background"
+
+
+def subagent_mode_locked() -> bool:
+    """Whether subagent mode selection is locked to a single mode in this build."""
+    return locked_subagent_mode() is not None
+
+
 def default_subagent_mode() -> SubagentDisplayMode:
-    """Global default display mode, configurable via ``ORIN_DEFAULT_SUBAGENT_MODE``."""
+    """Global default display mode, honoring ``ORIN_SUBAGENT_MODE_LOCKED`` then ``ORIN_DEFAULT_SUBAGENT_MODE``."""
+    locked = locked_subagent_mode()
+    if locked is not None:
+        return locked
     raw = os.getenv("ORIN_DEFAULT_SUBAGENT_MODE", "background").strip().lower()
     if raw == "inline":
         return "inline"
     return "background"
+
+
+_NON_AUTO_BACKGROUND_TURN_KINDS: frozenset[str] = frozenset({"pipeline", "compact", "shell"})
+_NON_AUTO_BACKGROUND_MODES: frozenset[str] = frozenset({"friend", "pulse"})
+
+
+def turn_is_auto_background_eligible(
+    turn: Mapping[str, Any] | None,
+    *,
+    is_subagent: bool = False,
+    caller: Any | None = None,
+    pipeline_request: Any | None = None,
+) -> bool:
+    """Whether automatic background-mode rules apply to this turn.
+
+    Excludes subagents, pipeline turns/steps (whose output is consumed by code),
+    and Pulse/friend conversations. Explicit user release clicks are handled separately.
+    """
+    if is_subagent or pipeline_request is not None:
+        return False
+    if caller is not None and not getattr(caller, "is_main", False):
+        return False
+    if caller is not None and getattr(caller, "pipeline_run_id", None):
+        return False
+    if not isinstance(turn, Mapping):
+        return True
+    if bool(turn.get("is_subagent")):
+        return False
+    initiator = str(turn.get("initiator_kind") or "").strip().lower()
+    if initiator in {"subagent", "pulse"}:
+        return False
+    turn_kind = str(turn.get("turn_kind") or "").strip().lower()
+    if turn_kind in _NON_AUTO_BACKGROUND_TURN_KINDS:
+        return False
+    if turn.get("pipeline_run_id"):
+        return False
+    conv_mode = str(turn.get("conversation_mode") or turn.get("mode") or "").strip().lower()
+    if conv_mode in _NON_AUTO_BACKGROUND_MODES:
+        return False
+    return True
+
+
+def auto_background_mode_active(
+    turn: Mapping[str, Any] | None,
+    *,
+    engine: Engine | None = None,
+    is_subagent: bool = False,
+    caller: Any | None = None,
+    pipeline_request: Any | None = None,
+) -> bool:
+    """True when automatic background-subagent behavior is active for ``turn``."""
+    if not turn_is_auto_background_eligible(
+        turn,
+        is_subagent=is_subagent,
+        caller=caller,
+        pipeline_request=pipeline_request,
+    ):
+        return False
+    conv_id = str(turn.get("conversation_id") or "") if isinstance(turn, Mapping) else ""
+    if not conv_id:
+        return False
+    return get_subagent_mode(conv_id, engine=engine) == "background"
 
 
 def _is_memory_engine(engine: Engine | None) -> bool:
@@ -213,6 +300,9 @@ def get_subagent_mode(
     engine: Engine | None = None,
 ) -> SubagentDisplayMode:
     """Return the subagent display mode (``"background"`` or ``"inline"``) for ``conversation_id``."""
+    locked = locked_subagent_mode()
+    if locked is not None:
+        return locked
     conv_id = str(conversation_id or "").strip()
     if not conv_id:
         return default_subagent_mode()
@@ -239,6 +329,9 @@ def set_subagent_mode(
     if clean_mode not in VALID_SUBAGENT_MODES:
         raise ValueError(f"invalid subagent mode: {mode!r}; expected 'background' or 'inline'")
     typed_mode: SubagentDisplayMode = "inline" if clean_mode == "inline" else "background"
+    locked = locked_subagent_mode()
+    if locked is not None and typed_mode != locked:
+        return locked
     path = _resolve_modes_file_path(engine)
     with _MODES_LOCK:
         _ensure_modes_loaded_locked(path)
@@ -877,6 +970,7 @@ def build_subagent_mode_status(
         "conversation_id": conversation_id,
         "mode": mode,
         "default_mode": default_subagent_mode(),
+        "locked": subagent_mode_locked(),
         "has_active_wait": BACKGROUND_AGENTS.has_active_wait(conversation_id),
         "running_subagents": counts["running"],
         "stalled_subagents": counts["stalled"],
@@ -930,12 +1024,14 @@ __all__ = [
     "BACKGROUND_WATCHDOG",
     "BackgroundAgentWatchdog",
     "DEFAULT_STALL_SECONDS",
+    "DEFAULT_SUBAGENT_MODE_LOCK",
     "DEFAULT_TOOL_STALL_SECONDS",
     "DEFAULT_WATCHDOG_POLL_SECONDS",
     "LONG_RUNNING_TOOLS",
     "SubagentDisplayMode",
     "SubagentHealthStatus",
     "VALID_SUBAGENT_MODES",
+    "auto_background_mode_active",
     "build_subagent_mode_status",
     "check_conversation_now",
     "clear_for_tests",
@@ -944,7 +1040,10 @@ __all__ = [
     "ensure_watchdog_started",
     "get_background_watchdog",
     "get_subagent_mode",
+    "locked_subagent_mode",
     "set_modes_storage_path_for_tests",
     "set_subagent_mode",
     "stall_threshold_for_tool",
+    "subagent_mode_locked",
+    "turn_is_auto_background_eligible",
 ]

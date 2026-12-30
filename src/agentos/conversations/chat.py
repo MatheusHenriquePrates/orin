@@ -4884,6 +4884,11 @@ class PostgresChatStore:
         """
         now = datetime.now(UTC)
         cancelled: list[str] = []
+        keep_set = getattr(self, "_keep_subagents_turns", None)
+        if keep_set is None:
+            keep_set = self._keep_subagents_turns = set()
+        from agentos.agentic import subagent_bridge
+
         with self._engine.begin() as c:
             owned = c.execute(select(conversations.c.conversation_id).where(
                 conversations.c.conversation_id == conversation_id, conversations.c.user_id == user_id,
@@ -4895,6 +4900,16 @@ class PostgresChatStore:
                 conversation_turns.c.user_id == user_id,
                 conversation_turns.c.state.in_(("queued", "starting", "running", "cancelling")),
             )).mappings().all()
+            # Persist the per-turn keep_subagents marker BEFORE setting state="cancelling" so another
+            # process (the worker) cannot see cancellation first and terminate live background subagents.
+            for turn in rows:
+                tid = str(turn["turn_id"])
+                if keep_subagents:
+                    keep_set.add(tid)
+                    subagent_bridge.mark_keep_subagents(tid, engine=self._engine)
+                else:
+                    keep_set.discard(tid)
+                    subagent_bridge.clear_keep_subagents(tid, engine=self._engine)
             for turn in rows:
                 c.execute(update(conversation_turns).where(conversation_turns.c.turn_id == turn["turn_id"]).values(state="cancelling", updated_at=now))
                 cancelled.append(str(turn["turn_id"]))
@@ -4910,14 +4925,6 @@ class PostgresChatStore:
             GoalController.from_store(self).on_cancel(conversation_id, user_id, cancelled, keep_subagents=keep_subagents)
         except Exception:
             _LOGGER.exception("could not stop the goal of conversation %s", conversation_id)
-        keep_set = getattr(self, "_keep_subagents_turns", None)
-        if keep_set is None:
-            keep_set = self._keep_subagents_turns = set()
-        for tid in cancelled:
-            if keep_subagents:
-                keep_set.add(tid)
-            else:
-                keep_set.discard(tid)
         if not keep_subagents:
             try:
                 from agentos.agentic.background_agents import BACKGROUND_AGENTS
@@ -4928,8 +4935,26 @@ class PostgresChatStore:
         return {"conversation_id": conversation_id, "cancelling": cancelled}
 
     def keep_subagents_requested(self, turn_id: str) -> bool:
+        tid = str(turn_id or "")
+        if not tid:
+            return False
         keep_set = getattr(self, "_keep_subagents_turns", None)
-        return bool(keep_set and str(turn_id) in keep_set)
+        if keep_set and tid in keep_set:
+            return True
+        from agentos.agentic import subagent_bridge
+
+        return subagent_bridge.keep_subagents_marked(tid, engine=self._engine)
+
+    def clear_keep_subagents(self, turn_id: str) -> None:
+        tid = str(turn_id or "")
+        if not tid:
+            return
+        keep_set = getattr(self, "_keep_subagents_turns", None)
+        if keep_set is not None:
+            keep_set.discard(tid)
+        from agentos.agentic import subagent_bridge
+
+        subagent_bridge.clear_keep_subagents(tid, engine=self._engine)
 
     def _validate_running_agent(self, conversation_id: str, user_id: str, agent_id: str) -> None:
         if not self._agent_is_running(conversation_id, user_id, agent_id):

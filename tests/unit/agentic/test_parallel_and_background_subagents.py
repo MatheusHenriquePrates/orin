@@ -336,9 +336,12 @@ def test_run_subagent_resumes_existing_subagent_by_agent_id_preserving_context(t
 
 
 def test_run_subagent_in_background_and_check_subagent_polls_and_waits(tmp_path: Path) -> None:
+    from agentos.agentic.background_watchdog import set_subagent_mode
+
     db_file = tmp_path / "bg_subagent.db"
     engine = create_local_engine(f"sqlite:///{db_file.as_posix()}")
     metadata.create_all(engine)
+    set_subagent_mode(TURN["conversation_id"], "inline", engine=engine)
 
     store = _RecordingStore()
     agents_store = ConversationAgentStore(engine, conversation_id=TURN["conversation_id"], user_id=TURN["user_id"])
@@ -431,9 +434,12 @@ def test_cannot_resume_background_subagent_while_still_running_and_polling_is_ne
     1. Attempting to resume a background subagent while it is still running must fail with SUBAGENT_STILL_RUNNING.
     2. Calling check_subagent with identical arguments (wait_seconds=0) once while running and once after completion must NOT return a stale cached result.
     """
+    from agentos.agentic.background_watchdog import set_subagent_mode
+
     store = _RecordingStore()
     engine = create_local_engine(f"sqlite:///{tmp_path / 'adv.db'}")
     metadata.create_all(engine)
+    set_subagent_mode(TURN["conversation_id"], "inline", engine=engine)
     agents_store = ConversationAgentStore(engine, conversation_id=TURN["conversation_id"], user_id=TURN["user_id"])
 
     release_child = threading.Event()

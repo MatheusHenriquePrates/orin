@@ -7,6 +7,7 @@ import {
   listAgentRuns,
   listConversationAgentMessages,
   listConversationBackgroundTasks,
+  stopConversationAgent,
   stopConversationBackgroundTask,
   type AgentRunItem,
   type BackgroundProcessItem,
@@ -422,6 +423,7 @@ const POPOVER_TOP_CLEARANCE = 8
 /** Usable minimum height and upper ceiling for the popover (and nested inspector). */
 const MIN_PANEL_HEIGHT = 160
 const MAX_PANEL_HEIGHT = 680
+const STOP_ALL_CONFIRM_TIMEOUT_MS = 4_000
 
 export function AgentMapPopover({
   client,
@@ -457,6 +459,8 @@ export function AgentMapPopover({
   const [messagesReloadTick, setMessagesReloadTick] = useState(0)
   const [loading, setLoading] = useState(false)
   const [checkingHealth, setCheckingHealth] = useState(false)
+  const [confirmStopAll, setConfirmStopAll] = useState(false)
+  const [stoppingAll, setStoppingAll] = useState(false)
   const [healthFeedback, setHealthFeedback] = useState<{ text: string; tone: 'ok' | 'warn' | 'error' } | null>(null)
   const [bgFeedback, setBgFeedback] = useState<{ text: string; isError?: boolean } | null>(null)
   const [copiedNotice, setCopiedNotice] = useState<string | null>(null)
@@ -465,6 +469,8 @@ export function AgentMapPopover({
   if (conversationId !== prevConversationId) {
     setPrevConversationId(conversationId)
     setSelectedAgentId(null)
+    setConfirmStopAll(false)
+    setStoppingAll(false)
     setHealthFeedback(null)
     setBgFeedback(null)
     setOverview(null)
@@ -1021,10 +1027,26 @@ export function AgentMapPopover({
     [recentRoundIds.size, subagents.length],
   )
 
-  const runningSubagentsCount = useMemo(
-    () => subagents.filter((a) => a.isRunning).length,
+  const runningSubagents = useMemo(
+    () => subagents.filter((a) => a.isRunning && !isMainAgentId(a.agentId)),
     [subagents],
   )
+
+  const runningSubagentsCount = runningSubagents.length
+
+  if (confirmStopAll && (!open || runningSubagentsCount === 0 || stoppingAll)) {
+    setConfirmStopAll(false)
+  }
+
+  useEffect(() => {
+    if (!confirmStopAll) return undefined
+    const timer = window.setTimeout(() => {
+      setConfirmStopAll(false)
+    }, STOP_ALL_CONFIRM_TIMEOUT_MS)
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [confirmStopAll])
 
   const stalledSubagentsCount = useMemo(
     () => subagents.filter((a) => a.health === 'stalled' || a.stalled).length,
@@ -1148,6 +1170,62 @@ export function AgentMapPopover({
       // Ignore clipboard failures in restricted contexts.
     }
   }, [])
+
+  const handleStopAllSubagents = useCallback(async () => {
+    if (stoppingAll || !conversationId) return
+    const targets = runningSubagents.filter((a) => !isMainAgentId(a.agentId))
+    if (targets.length === 0) {
+      setConfirmStopAll(false)
+      return
+    }
+    if (!confirmStopAll) {
+      setConfirmStopAll(true)
+      return
+    }
+
+    setConfirmStopAll(false)
+    setStoppingAll(true)
+    setHealthFeedback(null)
+    const targetConversationId = conversationId
+    try {
+      const results = await Promise.allSettled(
+        targets.map((target) => stopConversationAgent(client, targetConversationId, target.agentId)),
+      )
+      if (!mountedRef.current || activeConversationRef.current !== targetConversationId) return
+      const failedNames: string[] = []
+      let stoppedCount = 0
+      results.forEach((result, idx) => {
+        if (result.status === 'fulfilled') {
+          stoppedCount += 1
+        } else {
+          const target = targets[idx]
+          failedNames.push(target.name || target.agentId)
+        }
+      })
+      if (failedNames.length === 0) {
+        setHealthFeedback({
+          text:
+            stoppedCount === 1
+              ? 'Sinal de parada enviado para 1 subagente.'
+              : `Sinal de parada enviado para ${stoppedCount} subagentes.`,
+          tone: 'ok',
+        })
+      } else if (stoppedCount > 0) {
+        setHealthFeedback({
+          text: `Parada enviada para ${stoppedCount}, mas não foi possível parar: ${failedNames.join(', ')}.`,
+          tone: 'warn',
+        })
+      } else {
+        setHealthFeedback({
+          text: `Não foi possível parar: ${failedNames.join(', ')}.`,
+          tone: 'error',
+        })
+      }
+      void refreshData()
+    } finally {
+      if (mountedRef.current) setStoppingAll(false)
+    }
+  }, [client, confirmStopAll, conversationId, refreshData, runningSubagents, stoppingAll])
 
   const handleCheckHealth = useCallback(async () => {
     if (checkingHealth || !conversationId) return
@@ -1601,6 +1679,26 @@ export function AgentMapPopover({
                 </div>
 
                 <div className="agent-map-popover__head-actions">
+                  {(runningSubagentsCount > 0 || stoppingAll) && (
+                    <button
+                      type="button"
+                      className={`agent-map-health-btn is-danger${confirmStopAll ? ' is-confirming' : ''}`}
+                      data-testid="agent-map-stop-all"
+                      disabled={stoppingAll}
+                      title={
+                        confirmStopAll
+                          ? 'Clique novamente para confirmar a parada dos subagentes rodando'
+                          : 'Parar todos os subagentes rodando'
+                      }
+                      onClick={() => void handleStopAllSubagents()}
+                    >
+                      {stoppingAll
+                        ? 'Parando…'
+                        : confirmStopAll
+                          ? (runningSubagentsCount === 1 ? 'Parar 1?' : `Parar os ${runningSubagentsCount}?`)
+                          : 'Parar todos'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="agent-map-health-btn"

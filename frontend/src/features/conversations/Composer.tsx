@@ -43,6 +43,7 @@ export type ComposerSubagentModeControlProps = {
   runningSubagents?: number
   stalledSubagents?: number
   onToggle: () => void
+  onReleaseToBackground?: () => void
 }
 
 export type ComposerProps = {
@@ -55,6 +56,8 @@ export type ComposerProps = {
   onChange?: (value: string) => void
   onSubmit?: () => void
   onStop?: () => void
+  /** Tooltip and accessible label for the red Stop button (e.g. stopping only the main agent in background mode). */
+  stopTooltip?: string
   running?: boolean
   disabled?: boolean
   placeholder?: string
@@ -241,7 +244,7 @@ export function findInHistory(history: readonly string[], query: string, skip: n
 }
 
 export function Composer({
-  value = '', onSend, onChange = () => {}, onSubmit = () => {}, onStop, running = false, disabled = false,
+  value = '', onSend, onChange = () => {}, onSubmit = () => {}, onStop, stopTooltip, running = false, disabled = false,
   placeholder = 'Descreva o que você precisa…', settings, hint, error, autoFocus, notice, focusSignal = 0, canSend = true,
   attachments = [], onAttach = () => {}, onRemoveAttachment = () => {}, commands = [], skills = [],
   builtinCommands = [], catalogCommands = [], onSendNow, onOpenModelPicker, onRunCommand, onQueue, onOpenRewind, history = [],
@@ -1175,20 +1178,42 @@ export function Composer({
               const isBackground = subagentModeControl.mode === 'background'
               const hasStalled = (subagentModeControl.stalledSubagents ?? 0) > 0
               const hasRunning = (subagentModeControl.runningSubagents ?? 0) > 0
-              const tooltip = isBackground
-                ? 'Subagentes trabalham em segundo plano sem poluir o chat (clique para acompanhar no chat)'
-                : 'Mostrando atividade dos subagentes no chat (clique para mudar para 2º plano)'
+              const willReleaseOnly = isBackground && running && hasRunning
+              const tooltip = willReleaseOnly
+                ? 'Soltar o chat agora mantendo os subagentes rodando em segundo plano'
+                : isBackground
+                  ? 'Modo 2º plano ativo — clique para mostrar os passos no chat'
+                  : running
+                    ? 'Mostrando no chat — clique para ligar o 2º plano e soltar o chat'
+                    : 'Mostrando no chat — clique para ligar o modo 2º plano'
+              const ariaLabel = willReleaseOnly
+                ? 'Soltar o chat e manter subagentes em 2º plano'
+                : isBackground
+                  ? 'Subagentes em 2º plano — clique para mostrar no chat'
+                  : running
+                    ? 'Subagentes no chat — clique para ligar o 2º plano e soltar o chat'
+                    : 'Subagentes no chat — clique para ligar o modo 2º plano'
+              const clickAction = willReleaseOnly
+                ? 'release'
+                : isBackground
+                  ? 'inline'
+                  : 'background'
               return (
                 <button
                   type="button"
                   className={`composer__subagent-mode${isBackground ? ' is-background' : ' is-inline'}${hasStalled ? ' has-alert' : ''}`}
                   data-testid="subagent-mode-toggle"
                   data-subagent-mode={subagentModeControl.mode}
+                  data-click-action={clickAction}
                   aria-pressed={isBackground}
-                  aria-label={isBackground ? 'Subagentes em 2º plano' : 'Subagentes no chat'}
+                  aria-label={ariaLabel}
                   title={tooltip}
                   disabled={disabled || subagentModeControl.loading}
-                  onClick={subagentModeControl.onToggle}
+                  onClick={
+                    willReleaseOnly
+                      ? (subagentModeControl.onReleaseToBackground ?? subagentModeControl.onToggle)
+                      : subagentModeControl.onToggle
+                  }
                 >
                   {(hasRunning || hasStalled) && (
                     <span className="composer__subagent-mode-dot" aria-hidden="true" />
@@ -1355,7 +1380,8 @@ export function Composer({
                   type="button"
                   className="composer__action composer__action--stop"
                   onClick={onStop}
-                  aria-label="Parar execução"
+                  aria-label={stopTooltip ?? 'Parar execução'}
+                  title={stopTooltip ?? 'Parar execução'}
                   initial={reduced ? false : { scale: 0.7, opacity: 0, rotate: -25 }}
                   animate={{ scale: 1, opacity: 1, rotate: 0 }}
                   exit={reduced ? { opacity: 0 } : { scale: 0.7, opacity: 0, rotate: 25 }}

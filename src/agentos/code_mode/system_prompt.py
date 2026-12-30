@@ -34,6 +34,7 @@ class CodePromptOptions:
     # (permissions/authority.py). Only "full_autonomy" with that authority changes the stable prompt.
     permission_mode: str = ""
     person_authority: bool = False
+    subagent_mode: str = "inline"
 
     @property
     def total_autonomy(self) -> bool:
@@ -138,12 +139,21 @@ def render_code_system_prompt(options: CodePromptOptions) -> str:
             using.append(f"- {t('search_code')} finds code by meaning; use it before broad text searches.")
     if options.subagents_enabled and has("run_subagent"):
         if has("check_subagent"):
-            using.append(
-                f"- Delegate broad searches or independent parts of a large task with {t('run_subagent')}. "
-                f"Several {t('run_subagent')} calls in the same response run in parallel; to launch them without waiting, "
-                f"pass run_in_background and later wait for all of them with {t('check_subagent')} (agent_ids). "
-                "A subagent does not see this conversation unless it is a fork, so give it everything it needs."
-            )
+            if options.subagent_mode == "background":
+                from agentos.agentic.background_handoff import BACKGROUND_MODES_RULE
+
+                using.append(
+                    f"- Delegate broad searches or independent parts of a large task with {t('run_subagent')}. "
+                    f"{BACKGROUND_MODES_RULE} "
+                    "A subagent does not see this conversation unless it is a fork, so give it everything it needs."
+                )
+            else:
+                using.append(
+                    f"- Delegate broad searches or independent parts of a large task with {t('run_subagent')}. "
+                    f"Several {t('run_subagent')} calls in the same response run in parallel; to launch them without waiting, "
+                    f"pass run_in_background and later wait for all of them with {t('check_subagent')} (agent_ids). "
+                    "A subagent does not see this conversation unless it is a fork, so give it everything it needs."
+                )
         else:
             using.append(
                 f"- Delegate broad searches or independent parts of a large task with {t('run_subagent')}. "

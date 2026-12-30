@@ -128,6 +128,7 @@ def test_subagents_mode_get_put_release_and_isolation(tmp_path: Path) -> None:
                 headers={"Authorization": "Bearer pat-u1"},
             )
             assert res_bg_active.status_code == 200
+            assert res_bg_active.json()["released_wait"] is True
             assert BACKGROUND_AGENTS.is_release_requested(conv1) is True
 
             res_inline = client.put(

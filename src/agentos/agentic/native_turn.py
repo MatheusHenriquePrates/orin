@@ -87,6 +87,10 @@ from .events import AgentActivityEventType
 from .lifecycle import HookEvent
 from .message_ack import ack_delivered_reminders, control_id_from_reminder_key
 from .reminders import VOLATILE_REMINDER_CHARS, render_reminders, system_reminder
+from .background_handoff import (
+    BACKGROUND_HANDOFF_TOOL_REFUSAL,
+    handoff_closing_instruction,
+)
 from .runtime import (
     CLOSING_INSTRUCTION,
     INTERRUPTED_TOOL_RESULT,
@@ -882,6 +886,7 @@ class RuntimeToolExecutor(ToolExecutor):
         self.messages: list[dict[str, object]] = messages if messages is not None else []
         self.deadline: datetime | float | None = deadline
         self.abort_code: str | None = None
+        self.background_handoff_reason: str | None = None
         self._deferred_queued_records: list[tuple[Any, ...]] | None = None
         self.stop_reason: str | None = None
         self.action_count: int = 0
@@ -1896,6 +1901,11 @@ class RuntimeToolExecutor(ToolExecutor):
                     ToolCallResult(text=refusal_message(self.abort_code), is_error=True)
                     for _ in entries
                 ]
+            if self.background_handoff_reason is not None:
+                return [
+                    ToolCallResult(text=BACKGROUND_HANDOFF_TOOL_REFUSAL, is_error=True)
+                    for _ in entries
+                ]
 
             max_actions = self.runtime.limits.max_actions
             if (
@@ -2255,6 +2265,10 @@ class RuntimeToolExecutor(ToolExecutor):
 
                 if self.abort_code is not None and self.handle is not None:
                     abort_to_refuse = self.abort_code
+                elif self.abort_code is None and self.background_handoff_reason is None:
+                    handoff = self.runtime._check_background_handoff_after_tools(self.turn, results)
+                    if handoff is not None:
+                        self.background_handoff_reason = handoff
 
                 trailing_notes = (
                     self._turn_notes(
@@ -2323,6 +2337,11 @@ class RuntimeToolExecutor(ToolExecutor):
         if abort_to_refuse is not None and self.handle is not None:
             try:
                 self.handle.refuse_tools(refusal_message(abort_to_refuse))
+            except Exception:
+                pass
+        elif self.background_handoff_reason is not None and self.handle is not None:
+            try:
+                self.handle.refuse_tools(BACKGROUND_HANDOFF_TOOL_REFUSAL)
             except Exception:
                 pass
 
@@ -3777,6 +3796,16 @@ class NativeTurnRunner:
             _LOGGER.warning("native turn: prior-history compaction failed", exc_info=True)
             return False
 
+    def _is_antigravity_background_mode(self, is_turn_subagent: bool) -> bool:
+        from .background_watchdog import auto_background_mode_active
+
+        return auto_background_mode_active(
+            self.turn,
+            engine=getattr(getattr(self.runtime, "store", None), "_engine", None),
+            is_subagent=is_turn_subagent,
+            pipeline_request=getattr(self.runtime, "pipeline_request", None),
+        )
+
     def _remaining_deadline_monotonic(self) -> float:
         now_dt = self.runtime.clock()
         rem_sec = max(0.1, (self.deadline - now_dt).total_seconds())
@@ -3970,6 +3999,7 @@ class NativeTurnRunner:
         text_tool_corrections = 0
         empty_turn_retries = 0
         closing_sent = False
+        bg_handoff_closing_sent = False
         resume_session_id: str | None = None
         initial_user_images_pending = bool(initial_user_image_paths)
 
@@ -4092,6 +4122,11 @@ class NativeTurnRunner:
                 allowed_media_files=tuple(
                     getattr(self.runtime.store, "allowed_media_files", ()) or ()
                 ),
+                subagent_background_mode=(
+                    self._is_antigravity_background_mode(is_turn_subagent)
+                    if adapter_name == "antigravity"
+                    else False
+                ),
             )
 
             handle: NativeTurnHandle | Any | None = None
@@ -4140,6 +4175,11 @@ class NativeTurnRunner:
                     handle = self.provider.start_native_turn(req)
                     warm_reused_turns = 0
                 executor.handle = handle
+                if bg_handoff_closing_sent:
+                    try:
+                        handle.refuse_tools(BACKGROUND_HANDOFF_TOOL_REFUSAL)
+                    except Exception:
+                        pass
 
                 while True:
                     try:
@@ -4269,7 +4309,50 @@ class NativeTurnRunner:
                             self.turn, code, process_count, executor.action_count
                         )
 
-                    if outcome.result.subtype == "error_max_turns":
+                    if executor.background_handoff_reason is not None and not bg_handoff_closing_sent:
+                        bg_handoff_closing_sent = True
+                        if turn_conv_id:
+                            from .background_agents import BACKGROUND_AGENTS
+
+                            BACKGROUND_AGENTS.hold_for_person(turn_conv_id, held=False)
+                        handoff_instr = handoff_closing_instruction(executor.background_handoff_reason)
+                        proc_alive = True
+                        alive_fn = getattr(handle, "is_process_alive", None)
+                        if callable(alive_fn):
+                            try:
+                                proc_alive = bool(alive_fn())
+                            except Exception:
+                                proc_alive = False
+                        if persistent_stdin and proc_alive:
+                            handle.refuse_tools(BACKGROUND_HANDOFF_TOOL_REFUSAL)
+                            try:
+                                handle.send_user([{"type": "text", "text": handoff_instr}])
+                            except (RuntimeError, NativeLoopUnavailable):
+                                pass
+                            else:
+                                handle.refuse_tools(BACKGROUND_HANDOFF_TOOL_REFUSAL)
+                                sink.reset_for_new_message()
+                                self.runtime._life(self.turn, "running")
+                                continue
+                        elif not sink.settled_assistant_text().strip():
+                            self.runtime._effect_finished(
+                                self.turn,
+                                provider_effect_id,
+                                state="APPLIED",
+                                private_result={"outcome": "background_handoff_closing"},
+                            )
+                            handoff_blocks = [{"type": "text", "text": handoff_instr}]
+                            if supports_session_resume and resume_session_id and self._fits_persistent_stdin(handoff_blocks):
+                                user_content = handoff_blocks
+                            else:
+                                self.messages.append({"role": "user", "content": handoff_instr, "_synthetic_continuation": True})
+                                user_content = self._build_initial_user_content(tool_schemas)
+                            sink.reset_for_new_message()
+                            self.runtime._life(self.turn, "running")
+                            next_process = True
+                            break
+
+                    if outcome.result.subtype == "error_max_turns" and not bg_handoff_closing_sent:
                         proc_alive = True
                         alive_fn = getattr(handle, "is_process_alive", None)
                         if callable(alive_fn):
@@ -4327,7 +4410,7 @@ class NativeTurnRunner:
                     # answering it in a round of its own, so the turn goes on until that round ends.
                     unread_fn = getattr(handle, "has_unread_user_message", None)
                     if callable(unread_fn) and unread_fn() is True:
-                        if not closing_sent and not turns_used:
+                        if not closing_sent and not bg_handoff_closing_sent and not turns_used:
                             sink.reset_for_new_message()
                             self.runtime._life(self.turn, "running")
                             continue
@@ -4337,6 +4420,7 @@ class NativeTurnRunner:
                         sink.consume_text_tool_call()
                         and text_tool_corrections < MAX_TEXT_TOOL_CALL_CORRECTIONS
                         and not closing_sent
+                        and not bg_handoff_closing_sent
                         and not turns_used
                     ):
                         # The model wrote a tool call as text: it never ran. Say so once and let it use the real tool.
@@ -4365,11 +4449,16 @@ class NativeTurnRunner:
                         next_process = True
                         break
 
-                    gate_action = self.runtime._get_verification_gate().evaluate_turn_end(
-                        self.turn,
-                        self.runtime,
-                        allow_continuation=not closing_sent and not turns_used,
-                    )
+                    if bg_handoff_closing_sent:
+                        from .verification_gate import VerificationGateAction
+
+                        gate_action = VerificationGateAction(action="complete")
+                    else:
+                        gate_action = self.runtime._get_verification_gate().evaluate_turn_end(
+                            self.turn,
+                            self.runtime,
+                            allow_continuation=not closing_sent and not turns_used,
+                        )
                     if gate_action.action == "continue" and gate_action.system_message:
                         executor._maybe_refresh_live_specs()
                         next_effort = self.runtime.effort
@@ -4449,6 +4538,7 @@ class NativeTurnRunner:
                     )
                     if (
                         not closing_sent
+                        and not bg_handoff_closing_sent
                         and not turns_used
                         and stop_decision is not None
                         and stop_decision.blocked
@@ -4582,15 +4672,20 @@ class NativeTurnRunner:
                     since_mono = getattr(self.runtime, "_started_mono", None)
                     pending_background = bool(
                         not closing_sent
+                        and not bg_handoff_closing_sent
                         and not turns_used
                         and not is_subagent_turn
                         and conv_id
                         and has_pending_background_work(conv_id, bg_toolset, since_monotonic=since_mono)
                     )
-                    released_to_background = False
-                    if not closing_sent and not is_subagent_turn and conv_id:
+                    released_to_background = bool(bg_handoff_closing_sent)
+                    if bg_handoff_closing_sent and not is_subagent_turn and conv_id:
                         from .background_agents import BACKGROUND_AGENTS
-                        from .background_watchdog import get_subagent_mode
+
+                        BACKGROUND_AGENTS.hold_for_person(conv_id, held=False)
+                    elif not closing_sent and not is_subagent_turn and conv_id:
+                        from .background_agents import BACKGROUND_AGENTS
+                        from .background_watchdog import auto_background_mode_active
                         from .person_request import stops_for_person
 
                         last_segments = sink.finalized_segments()
@@ -4605,11 +4700,12 @@ class NativeTurnRunner:
                             released_to_background = True
                         elif (
                             pending_background
-                            and get_subagent_mode(
-                                conv_id,
+                            and auto_background_mode_active(
+                                self.turn,
                                 engine=getattr(getattr(self.runtime, "store", None), "_engine", None),
+                                is_subagent=is_subagent_turn,
+                                pipeline_request=getattr(self.runtime, "pipeline_request", None),
                             )
-                            == "background"
                             and not has_pending_awaited_processes(bg_toolset)
                             and bool(BACKGROUND_AGENTS.running(conv_id))
                         ):

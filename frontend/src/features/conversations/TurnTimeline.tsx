@@ -335,6 +335,556 @@ function filterGroupForBackgroundMode(
   return { ...group, events: filteredEvents, count: filteredEvents.length }
 }
 
+const IMAGE_FILE_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg|avif|bmp|ico)$/i
+const GENERATED_MEDIA_TOOL_RE =
+  /(?:^|_|-)(?:codex_image|generate_image|edit_image|create_image|render_image|image_generation|generate_media|generate_video|generate_audio)(?:$|_|-)/i
+const SYNTHETIC_TOOL_CALL_ID_RE = /^tool[-_]?call[:_-]?\d+$/i
+
+function isGeneratingArgsToolEvent(ev: ConversationActivityEvent): boolean {
+  if (ev.type !== 'tool.progressed') return false
+  return (
+    ev.phase === 'generating_arguments' ||
+    ev.payload?.phase === 'generating_arguments' ||
+    /^Preparando\b/i.test(ev.summary ?? '')
+  )
+}
+
+function isTerminalToolEvent(ev: ConversationActivityEvent): boolean {
+  return (
+    ev.type === 'tool.finished' ||
+    ev.type === 'tool.completed' ||
+    ev.type === 'tool.failed'
+  )
+}
+
+function toolLifecycleRank(ev: ConversationActivityEvent): number {
+  if (isTerminalToolEvent(ev)) return 4
+  if (ev.type === 'tool.progressed') {
+    return isGeneratingArgsToolEvent(ev) ? 1 : 3
+  }
+  if (ev.type === 'tool.started') return 2
+  return 0
+}
+
+/**
+ * Computes a canonical deduplication key for a tool invocation across
+ * `invocation_id` and `payload.call_id` (normalizing `agentic-action:<call_id>`
+ * prefixes so `tool.started`, `tool.progressed` and `tool.finished` from the
+ * same call always collapse into a single block even when interleaved with
+ * subagent or thought events).
+ */
+export function canonicalToolInvocationKey(ev: ConversationActivityEvent): string | null {
+  if (
+    ev.type === 'process.exited' ||
+    ev.kind === 'artifact' ||
+    ev.kind === 'message' ||
+    ev.kind === 'agent' ||
+    ev.questions ||
+    ev.toolPermission ||
+    ev.mcpApproval ||
+    ev.pluginApproval ||
+    ev.codeSessionProposal ||
+    ev.planApproval
+  ) {
+    return null
+  }
+  const isToolLifecycle =
+    ev.kind === 'tool' ||
+    ev.type === 'tool.started' ||
+    ev.type === 'tool.progressed' ||
+    ev.type === 'tool.finished' ||
+    ev.type === 'tool.completed' ||
+    ev.type === 'tool.failed'
+  if (!isToolLifecycle) return null
+
+  const rawInv = typeof ev.invocationId === 'string' ? ev.invocationId.trim() : ''
+  const rawPayloadCall =
+    typeof ev.payload?.call_id === 'string'
+      ? ev.payload.call_id.trim()
+      : typeof (ev as { callId?: unknown }).callId === 'string'
+        ? String((ev as { callId?: unknown }).callId).trim()
+        : ''
+  const rawId = rawPayloadCall || rawInv
+  if (!rawId) return null
+  const normalizedId = rawId.replace(/^agentic-action:/i, '').trim()
+  if (!normalizedId) return null
+  return `${ev.turnId ?? ''}|${ev.agentId ?? ''}|${normalizedId}`
+}
+
+function toolInvocationSignature(ev: ConversationActivityEvent): string {
+  const toolName = resolveEventToolName(ev).toLowerCase()
+  const target = (
+    ev.command ||
+    ev.bashOutput?.command ||
+    ev.path ||
+    ev.filePath ||
+    ev.description ||
+    ''
+  ).trim()
+  return `${toolName}|${target}`
+}
+
+function mergeToolInvocationEvents(
+  older: ConversationActivityEvent,
+  newer: ConversationActivityEvent,
+): ConversationActivityEvent {
+  const olderRank = toolLifecycleRank(older)
+  const newerRank = toolLifecycleRank(newer)
+  const primary = newerRank >= olderRank ? newer : older
+  const fallback = primary === newer ? older : newer
+  const originEventId = older.originEventId ?? older.eventId ?? primary.originEventId ?? primary.eventId
+
+  const mergedPayload =
+    fallback.payload || primary.payload
+      ? { ...(fallback.payload ?? {}), ...(primary.payload ?? {}) }
+      : undefined
+
+  return {
+    ...fallback,
+    ...primary,
+    ...(originEventId ? { originEventId } : {}),
+    ...(mergedPayload ? { payload: mergedPayload } : {}),
+    ...(primary.toolName || fallback.toolName
+      ? { toolName: primary.toolName || fallback.toolName }
+      : {}),
+    ...(primary.toolKind || fallback.toolKind
+      ? { toolKind: primary.toolKind || fallback.toolKind }
+      : {}),
+    ...(primary.command || fallback.command
+      ? { command: primary.command || fallback.command }
+      : {}),
+    ...(primary.description || fallback.description
+      ? { description: primary.description || fallback.description }
+      : {}),
+    ...(primary.path || fallback.path ? { path: primary.path || fallback.path } : {}),
+    ...(primary.filePath || fallback.filePath
+      ? { filePath: primary.filePath || fallback.filePath }
+      : {}),
+    ...(primary.agentName || fallback.agentName
+      ? { agentName: primary.agentName || fallback.agentName }
+      : {}),
+    ...(primary.parentAgentId || fallback.parentAgentId
+      ? { parentAgentId: primary.parentAgentId || fallback.parentAgentId }
+      : {}),
+    ...(primary.bashOutput || fallback.bashOutput
+      ? { bashOutput: primary.bashOutput ?? fallback.bashOutput }
+      : {}),
+    ...(primary.outputTail || fallback.outputTail
+      ? { outputTail: primary.outputTail || fallback.outputTail }
+      : {}),
+    ...(primary.diff || fallback.diff ? { diff: primary.diff ?? fallback.diff } : {}),
+    ...(primary.structuredPatch?.length
+      ? { structuredPatch: primary.structuredPatch }
+      : fallback.structuredPatch?.length
+        ? { structuredPatch: fallback.structuredPatch }
+        : {}),
+    ...(primary.summary || fallback.summary
+      ? { summary: primary.summary || fallback.summary }
+      : {}),
+    ...(primary.invocationId || fallback.invocationId
+      ? { invocationId: primary.invocationId || fallback.invocationId }
+      : {}),
+  }
+}
+
+/**
+ * Deduplicates tool invocations sharing the same canonical `invocation_id` /
+ * `call_id` across timeline items and within groups. Interleaved subagent or
+ * thought events can split a long-running main command's `tool.started` and
+ * `tool.progressed` / `tool.finished` into separate activity items; collapsing
+ * them in place prevents the same command from rendering in multiple blocks.
+ */
+export function dedupeToolInvocationsInItems(
+  items: readonly TimelineRenderItem[],
+): TimelineRenderItem[] {
+  const activeByKey = new Map<
+    string,
+    {
+      itemIdx: number
+      eventIdx: number
+      event: ConversationActivityEvent
+      rank: number
+      isTerminal: boolean
+      signature: string
+      rawNormalizedId: string
+    }
+  >()
+
+  const workingEventsByItem = new Map<number, Array<ConversationActivityEvent | null>>()
+  let mutated = false
+
+  const getMutableEvents = (itemIdx: number): Array<ConversationActivityEvent | null> => {
+    let list = workingEventsByItem.get(itemIdx)
+    if (!list) {
+      const item = items[itemIdx]
+      list = item && item.kind === 'activity' ? [...item.group.events] : []
+      workingEventsByItem.set(itemIdx, list)
+    }
+    return list
+  }
+
+  for (let itemIdx = 0; itemIdx < items.length; itemIdx += 1) {
+    const item = items[itemIdx]
+    if (item.kind !== 'activity') continue
+    const events = item.group.events
+    for (let eventIdx = 0; eventIdx < events.length; eventIdx += 1) {
+      const ev = events[eventIdx]
+      const key = canonicalToolInvocationKey(ev)
+      if (!key) continue
+
+      const rank = toolLifecycleRank(ev)
+      const isTerminal = isTerminalToolEvent(ev)
+      const sig = toolInvocationSignature(ev)
+      const normalizedId = key.split('|').slice(2).join('|')
+      const prev = activeByKey.get(key)
+
+      if (!prev) {
+        activeByKey.set(key, {
+          itemIdx,
+          eventIdx,
+          event: ev,
+          rank,
+          isTerminal,
+          signature: sig,
+          rawNormalizedId: normalizedId,
+        })
+        continue
+      }
+
+      const isStartOrPreparing = ev.type === 'tool.started' || isGeneratingArgsToolEvent(ev)
+      const isDistinctReusedSyntheticCall =
+        prev.isTerminal &&
+        !isTerminal &&
+        isStartOrPreparing &&
+        (SYNTHETIC_TOOL_CALL_ID_RE.test(prev.rawNormalizedId) ||
+          (Boolean(prev.signature) && Boolean(sig) && prev.signature !== sig))
+
+      if (isDistinctReusedSyntheticCall) {
+        activeByKey.set(key, {
+          itemIdx,
+          eventIdx,
+          event: ev,
+          rank,
+          isTerminal,
+          signature: sig,
+          rawNormalizedId: normalizedId,
+        })
+        continue
+      }
+
+      const merged = mergeToolInvocationEvents(prev.event, ev)
+      const prevList = getMutableEvents(prev.itemIdx)
+      prevList[prev.eventIdx] = merged
+      const currentList = getMutableEvents(itemIdx)
+      currentList[eventIdx] = null
+      mutated = true
+
+      activeByKey.set(key, {
+        itemIdx: prev.itemIdx,
+        eventIdx: prev.eventIdx,
+        event: merged,
+        rank: Math.max(prev.rank, rank),
+        isTerminal: prev.isTerminal || isTerminal,
+        signature: toolInvocationSignature(merged) || prev.signature,
+        rawNormalizedId: normalizedId,
+      })
+    }
+  }
+
+  if (!mutated) return [...items]
+
+  const result: TimelineRenderItem[] = []
+  for (let itemIdx = 0; itemIdx < items.length; itemIdx += 1) {
+    const item = items[itemIdx]
+    const updated = workingEventsByItem.get(itemIdx)
+    if (!updated || item.kind !== 'activity') {
+      result.push(item)
+      continue
+    }
+    const surviving = updated.filter((ev): ev is ConversationActivityEvent => ev !== null)
+    if (surviving.length === 0) continue
+    const lastEv = surviving[surviving.length - 1]
+    const hasFailed = surviving.some(
+      (ev) => !isWaitingModelEvent(ev) && ev.state === 'failed',
+    )
+    const nextGroup: ActivityGroup = {
+      ...item.group,
+      events: surviving,
+      count: surviving.length,
+      state: lastEv?.state ?? item.group.state,
+      failed: hasFailed,
+    }
+    const latestTool = [...surviving].reverse().find((ev) => ev.kind === 'tool') ?? lastEv
+    result.push({
+      ...item,
+      group: nextGroup,
+      ...(item.group.kind === 'tool' && latestTool ? { toolCall: latestTool, event: latestTool } : {}),
+    })
+  }
+  return result
+}
+
+function isProtectedMainActivityEvent(
+  ev: ConversationActivityEvent,
+  group: ActivityGroup,
+  permissionMode: CodePermissionMode | undefined,
+  browserHumanHandoffEnabled: boolean,
+): boolean {
+  if (isInteractiveUserPromptEvent(ev, permissionMode)) return true
+  if (extractMcpReauthInfo(ev) !== null) return true
+  if (extractSkillProposalInfo(ev) !== null) return true
+  if (extractThemeProposalInfo(ev) !== null) return true
+  if (browserHumanHandoffEnabled && extractBrowserHandoffInfo(ev) !== null) return true
+  if (ev.workspaceTrust) return true
+  if (ev.notificationMessage) return true
+  if (isUserQueuedInputEvent(ev) || isFriendQueuedInputEvent(ev) || isGoalChipEvent(ev)) return true
+  if (extractFriendDeliveryFromEvent(ev) !== null) return true
+  if (isMergeEvent(ev) || group.id.startsWith('merge:')) return true
+  if (group.id.startsWith('pipeline:') || ev.type.startsWith('pipeline.')) return true
+  if (group.id.startsWith('verifier:') || ev.type.startsWith('verifier.')) return true
+
+  // Delivered files and generated images must stay visible directly in chat.
+  if (group.kind === 'artifact' && Boolean(ev.path)) return true
+  const wf = ev.payload?.workspace_file
+  if (wf && typeof wf === 'object' && typeof (wf as Record<string, unknown>).path === 'string') {
+    return true
+  }
+  if (ev.kind === 'artifact' && ev.path && IMAGE_FILE_EXT_RE.test(ev.path)) return true
+  if (ev.screenshotPath) return true
+  if (ev.toolKind === 'media' || ev.toolKind === 'browser') return true
+  const toolName = resolveEventToolName(ev)
+  if (toolName && GENERATED_MEDIA_TOOL_RE.test(toolName)) return true
+  if (
+    (Array.isArray(ev.payload?.generated_images) && ev.payload.generated_images.length > 0) ||
+    (Array.isArray(ev.payload?.images) && ev.payload.images.length > 0) ||
+    (typeof ev.payload?.image_path === 'string' && ev.payload.image_path.trim().length > 0) ||
+    (typeof ev.payload?.media_path === 'string' && ev.payload.media_path.trim().length > 0) ||
+    (typeof ev.payload?.output_image === 'string' && ev.payload.output_image.trim().length > 0)
+  ) {
+    return true
+  }
+
+  // Turn-stopping errors, pauses, caveats and unverified notices must never be collapsed.
+  if (
+    ev.type === 'turn.failed' ||
+    ev.type === 'TURN_FAILED' ||
+    ev.type === 'turn.paused' ||
+    ev.type === 'TURN_PAUSED' ||
+    ev.type === 'turn.reconciliation_required' ||
+    ev.type === 'turn.cancelled' ||
+    ev.type === 'TURN_CANCELLED' ||
+    ev.type === 'execution.canceled' ||
+    ev.type === 'EXECUTION_CANCELED' ||
+    ev.type === 'code_mode.blocked' ||
+    ev.type === 'code_mode.unverified' ||
+    ev.type === 'code_mode.completed_with_caveats' ||
+    ev.verification === 'completed_with_caveats' ||
+    ev.type === 'isolation.unavailable' ||
+    ev.errorCode === 'EFFECT_RECONCILIATION_REQUIRED' ||
+    ev.errorCode === 'CHECKPOINT_RESUME_REQUIRED' ||
+    ev.errorCode === 'PROVIDER_STREAM_INTERRUPTED'
+  ) {
+    return true
+  }
+  if (
+    ev.kind === 'lifecycle' &&
+    ev.type !== 'process.exited' &&
+    (ev.state === 'failed' || ev.state === 'cancelled')
+  ) {
+    return true
+  }
+
+  return false
+}
+
+function splitBackgroundActivityItem(
+  item: Extract<TimelineRenderItem, { kind: 'activity' }>,
+  permissionMode: CodePermissionMode | undefined,
+  browserHumanHandoffEnabled: boolean,
+): Array<{ protected: boolean; item: Extract<TimelineRenderItem, { kind: 'activity' }> }> {
+  const { group } = item
+  if (group.events.length === 0) return []
+  const isAtomicProtectedGroup =
+    group.id.startsWith('pipeline:') ||
+    group.id.startsWith('merge:') ||
+    group.id.startsWith('verifier:')
+  if (isAtomicProtectedGroup) return [{ protected: true, item }]
+
+  const flags = group.events.map((ev) =>
+    isProtectedMainActivityEvent(ev, group, permissionMode, browserHumanHandoffEnabled),
+  )
+  const noneProtected = flags.every((flag) => !flag)
+  if (noneProtected) return [{ protected: false, item }]
+
+  const isCohesiveCodeMode = group.id.startsWith('code-mode:')
+  const allProtected = flags.every(Boolean)
+  if (allProtected && (group.events.length === 1 || isCohesiveCodeMode)) {
+    return [{ protected: true, item }]
+  }
+
+  const segments: Array<{ protected: boolean; item: Extract<TimelineRenderItem, { kind: 'activity' }> }> = []
+  let start = 0
+  let partIdx = 0
+  while (start < group.events.length) {
+    const isProt = flags[start]
+    let end = start + 1
+    if (!isProt || isCohesiveCodeMode) {
+      while (end < group.events.length && flags[end] === isProt) {
+        end += 1
+      }
+    }
+    const slice = group.events.slice(start, end)
+    const firstSliceEv = slice[0]
+    const lastSliceEv = slice[slice.length - 1]
+    const sliceKind = slice.every((ev) => ev.kind === 'artifact') ? 'artifact' : group.kind
+    const subGroup: ActivityGroup = {
+      ...group,
+      kind: sliceKind,
+      events: slice,
+      count: slice.length,
+      state: lastSliceEv?.state ?? group.state,
+      failed: slice.some((ev) => !isWaitingModelEvent(ev) && ev.state === 'failed'),
+    }
+    segments.push({
+      protected: isProt,
+      item: {
+        ...item,
+        id: `${item.id}:part:${partIdx}:${firstSliceEv?.originEventId ?? firstSliceEv?.eventId ?? start}`,
+        group: subGroup,
+      },
+    })
+    partIdx += 1
+    start = end
+  }
+  return segments
+}
+
+type MainStepCategory = 'command' | 'read' | 'edit' | 'search' | 'other'
+
+function classifyMainStepTool(toolName: string): MainStepCategory {
+  if (toolName === 'run_command' || toolName === 'bash' || toolName === 'powershell') {
+    return 'command'
+  }
+  if (toolName === 'read_file') return 'read'
+  if (toolName === 'edit_file' || toolName === 'write_file' || toolName === 'notebook_edit') {
+    return 'edit'
+  }
+  if (
+    toolName === 'search_files' ||
+    toolName === 'glob_files' ||
+    toolName === 'list_files' ||
+    toolName === 'list_directory'
+  ) {
+    return 'search'
+  }
+  return 'other'
+}
+
+function formatMainStepsCount(events: readonly ConversationActivityEvent[]): string {
+  const n = events.length
+  if (n <= 0) return ''
+  const categories = new Set(events.map((ev) => classifyMainStepTool(resolveEventToolName(ev))))
+  if (categories.size === 1) {
+    const only = [...categories][0]
+    if (only === 'command') return `${n} ${n === 1 ? 'comando' : 'comandos'}`
+    if (only === 'read') return `${n} ${n === 1 ? 'leitura' : 'leituras'}`
+    if (only === 'edit') return `${n} ${n === 1 ? 'edição' : 'edições'}`
+    if (only === 'search') return `${n} ${n === 1 ? 'busca' : 'buscas'}`
+  }
+  return `${n} ${n === 1 ? 'passo' : 'passos'}`
+}
+
+function describeMainStepTarget(ev: ConversationActivityEvent): string {
+  const toolName = resolveEventToolName(ev)
+  if (toolName === 'run_command' || toolName === 'bash' || toolName === 'powershell') {
+    const desc = (ev.description || ev.bashOutput?.description || '').trim()
+    if (desc) return desc
+    const sig = formatToolSignature(ev)
+    return sig.arg || ev.command || 'comando'
+  }
+  if (ev.type === 'process.exited') {
+    const sig = formatToolSignature(ev)
+    return `${sig.verb}(${sig.arg})`
+  }
+  const sig = formatToolSignature(ev)
+  if (toolName === 'read_file' || toolName === 'edit_file' || toolName === 'write_file' || toolName === 'notebook_edit') {
+    return sig.arg || sig.verb
+  }
+  if (sig.arg) return sig.arg
+  return sig.verb || ev.summary || 'ferramenta'
+}
+
+function MainStepsSummaryRow({
+  prefix,
+  countLabel,
+  lastLabel,
+  running,
+  hasFailure,
+  children,
+}: {
+  prefix: string
+  countLabel: string
+  lastLabel: string
+  running: boolean
+  hasFailure: boolean
+  children: ReactNode
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const toneClass = running ? 'is-running' : hasFailure ? 'is-warn' : 'is-done'
+  const fullSummaryTitle = [prefix, countLabel, lastLabel ? `último: ${lastLabel}` : '']
+    .filter(Boolean)
+    .join(' · ')
+
+  return (
+    <details
+      className={`main-steps-summary ${toneClass}${expanded ? ' is-open' : ''}`}
+      data-testid="main-steps-summary"
+      data-running={running ? 'true' : 'false'}
+      open={expanded}
+    >
+      <summary
+        className="main-steps-summary__toggle"
+        data-testid="main-steps-summary-toggle"
+        aria-expanded={expanded}
+        title={fullSummaryTitle}
+        onClick={(event) => {
+          event.preventDefault()
+          setExpanded((prev) => !prev)
+        }}
+      >
+        <span className="main-steps-summary__left">
+          <span className="main-steps-summary__dot" aria-hidden="true" />
+          <span className="main-steps-summary__prefix">{prefix}</span>
+          {countLabel && (
+            <>
+              <span className="main-steps-summary__sep" aria-hidden="true">
+                ·
+              </span>
+              <span className="main-steps-summary__count">{countLabel}</span>
+            </>
+          )}
+          {lastLabel && (
+            <>
+              <span className="main-steps-summary__sep" aria-hidden="true">
+                ·
+              </span>
+              <span className="main-steps-summary__last">último: {lastLabel}</span>
+            </>
+          )}
+        </span>
+        <span className="main-steps-summary__action">
+          {expanded ? 'Recolher ▴' : 'Detalhes ▾'}
+        </span>
+      </summary>
+      {expanded && (
+        <div className="main-steps-summary__body" data-testid="main-steps-summary-body">
+          {children}
+        </div>
+      )}
+    </details>
+  )
+}
+
 function isCodeToolEvent(
   event: ConversationActivityEvent,
   mode?: ConversationMode,
@@ -1025,61 +1575,67 @@ export const TurnTimeline = memo(function TurnTimeline({
   )
 
   const resolvedItems: TimelineRenderItem[] = useMemo(() => {
-    if (items) return items
-    if (!events) return []
-    const enriched = enrichEventsWithStartedMetadata(events)
-    const groups = summarizeActivities(enriched)
-    return groups.map((group, groupIdx) => {
-      const firstEv = group.events[0]
-      if (
-        firstEv &&
-        (firstEv.type === 'agent.thought_delta' || firstEv.type === 'AGENT_THOUGHT_DELTA')
-      ) {
-        const content = group.events
-          .map((ev) => {
-            const detail = ev.detail && ev.detail !== 'Pensando' ? ev.detail : undefined
-            return String(
-              ev.payload?.delta ?? ev.delta ?? ev.content ?? ev.payload?.content ?? detail ?? '',
-            )
-          })
-          .join('')
-        const lastEv = group.events[group.events.length - 1] ?? firstEv
-        const thoughtId = `thought:${firstEv.originEventId ?? firstEv.eventId ?? group.id}`
-        const isCompletedThought =
-          turnCompleted || groupIdx < groups.length - 1 || group.state === 'completed'
-        return {
-          id: thoughtId,
-          kind: 'thought' as const,
-          thought: {
+    let base: TimelineRenderItem[]
+    if (items) {
+      base = items
+    } else if (!events) {
+      return []
+    } else {
+      const enriched = enrichEventsWithStartedMetadata(events)
+      const groups = summarizeActivities(enriched)
+      base = groups.map((group, groupIdx) => {
+        const firstEv = group.events[0]
+        if (
+          firstEv &&
+          (firstEv.type === 'agent.thought_delta' || firstEv.type === 'AGENT_THOUGHT_DELTA')
+        ) {
+          const content = group.events
+            .map((ev) => {
+              const detail = ev.detail && ev.detail !== 'Pensando' ? ev.detail : undefined
+              return String(
+                ev.payload?.delta ?? ev.delta ?? ev.content ?? ev.payload?.content ?? detail ?? '',
+              )
+            })
+            .join('')
+          const lastEv = group.events[group.events.length - 1] ?? firstEv
+          const thoughtId = `thought:${firstEv.originEventId ?? firstEv.eventId ?? group.id}`
+          const isCompletedThought =
+            turnCompleted || groupIdx < groups.length - 1 || group.state === 'completed'
+          return {
             id: thoughtId,
-            turnId: firstEv.turnId,
+            kind: 'thought' as const,
+            thought: {
+              id: thoughtId,
+              turnId: firstEv.turnId,
+              content,
+              status: (isCompletedThought ? 'completed' : 'streaming') as 'streaming' | 'completed',
+              startedAt: firstEv.occurredAt,
+              endedAt: lastEv.endedAt ?? lastEv.occurredAt,
+            },
+            group,
+          }
+        }
+        if (firstEv && isUserQueuedInputEvent(firstEv)) {
+          const queueId = typeof firstEv.payload?.queue_id === 'string' ? firstEv.payload.queue_id : undefined
+          const content = typeof firstEv.payload?.queued_text === 'string' ? firstEv.payload.queued_text.trim() : ''
+          const attachments = extractQueuedInputAttachments(firstEv)
+          return {
+            id: `user-msg:${queueId ?? firstEv.eventId}`,
+            kind: 'user_message' as const,
             content,
-            status: (isCompletedThought ? 'completed' : 'streaming') as 'streaming' | 'completed',
-            startedAt: firstEv.occurredAt,
-            endedAt: lastEv.endedAt ?? lastEv.occurredAt,
-          },
+            attachments,
+            ...(queueId ? { queueId } : {}),
+            ...(firstEv.occurredAt ? { occurredAt: firstEv.occurredAt } : {}),
+          }
+        }
+        return {
+          id: `activity:${group.id}:${firstEv?.originEventId ?? firstEv?.eventId ?? '0'}`,
+          kind: 'activity' as const,
           group,
         }
-      }
-      if (firstEv && isUserQueuedInputEvent(firstEv)) {
-        const queueId = typeof firstEv.payload?.queue_id === 'string' ? firstEv.payload.queue_id : undefined
-        const content = typeof firstEv.payload?.queued_text === 'string' ? firstEv.payload.queued_text.trim() : ''
-        const attachments = extractQueuedInputAttachments(firstEv)
-        return {
-          id: `user-msg:${queueId ?? firstEv.eventId}`,
-          kind: 'user_message' as const,
-          content,
-          attachments,
-          ...(queueId ? { queueId } : {}),
-          ...(firstEv.occurredAt ? { occurredAt: firstEv.occurredAt } : {}),
-        }
-      }
-      return {
-        id: `activity:${group.id}:${firstEv?.originEventId ?? firstEv?.eventId ?? '0'}`,
-        kind: 'activity' as const,
-        group,
-      }
-    })
+      })
+    }
+    return dedupeToolInvocationsInItems(base)
   }, [items, events, turnCompleted])
 
   const primaryAgentId = useMemo(() => {
@@ -1942,22 +2498,228 @@ export const TurnTimeline = memo(function TurnTimeline({
         for (let i = 0; i < resolvedItems.length; i += 1) {
           if (resolvedItems[i].kind === 'text') lastTextIndex = i
         }
+
+        if (hideSubagentsInChat) {
+          type BgEntry =
+            | {
+                kind: 'protected'
+                item: TimelineRenderItem
+                isLastText?: boolean
+              }
+            | {
+                kind: 'collapsible'
+                item: Extract<TimelineRenderItem, { kind: 'thought' | 'activity' }>
+              }
+
+          const bgEntries: BgEntry[] = []
+          for (let i = 0; i < resolvedItems.length; i += 1) {
+            const item = resolvedItems[i]
+            if (item.kind === 'text') {
+              bgEntries.push({ kind: 'protected', item, isLastText: i === lastTextIndex })
+              continue
+            }
+            if (item.kind === 'user_message') {
+              bgEntries.push({ kind: 'protected', item })
+              continue
+            }
+            if (item.kind === 'thought') {
+              if (isSubagentThoughtHidden(item, primaryAgentId)) continue
+              bgEntries.push({ kind: 'collapsible', item })
+              continue
+            }
+            if (isSubagentGroupHiddenInBackground(item.group, primaryAgentId, permissionMode)) {
+              continue
+            }
+            const filteredGroup = filterGroupForBackgroundMode(
+              item.group,
+              primaryAgentId,
+              permissionMode,
+            )
+            if (!filteredGroup) continue
+            const splitParts = splitBackgroundActivityItem(
+              { ...item, group: filteredGroup },
+              permissionMode,
+              browserHumanHandoffEnabled,
+            )
+            for (const part of splitParts) {
+              bgEntries.push({
+                kind: part.protected ? 'protected' : 'collapsible',
+                item: part.item,
+              })
+            }
+          }
+
+          let bgIdx = 0
+          while (bgIdx < bgEntries.length) {
+            const entry = bgEntries[bgIdx]
+            if (entry.kind === 'protected') {
+              const item = entry.item
+              if (item.kind === 'text') {
+                const isSegmentStreaming = !turnCompleted && Boolean(entry.isLastText)
+                timelineNodes.push(
+                  <div
+                    key={item.id}
+                    className="turn-timeline__text"
+                    data-streaming={isSegmentStreaming ? 'true' : 'false'}
+                  >
+                    <PacedMarkdownBlock
+                      content={item.content}
+                      streaming={isSegmentStreaming}
+                      conversationId={conversationId}
+                      client={client}
+                      onPreview={onPreview}
+                    />
+                  </div>,
+                )
+              } else if (item.kind === 'user_message') {
+                timelineNodes.push(
+                  <article
+                    key={item.id}
+                    className="bubble bubble--user bubble--queued-delivered"
+                    data-testid="queued-user-message"
+                    data-queue-id={item.queueId}
+                  >
+                    <span className="chat__user-avatar" data-testid="user-message-avatar" aria-hidden="true">
+                      {userInitial}
+                    </span>
+                    {item.content && <p>{item.content}</p>}
+                    {item.attachments.length > 0 && conversationId && (
+                      <MessageAttachments
+                        conversationId={conversationId}
+                        items={item.attachments}
+                        client={client}
+                        onPreview={onPreview}
+                      />
+                    )}
+                  </article>,
+                )
+              } else if (item.kind === 'activity') {
+                const rendered = renderTimelineGroup(item.group)
+                if (rendered !== null) {
+                  timelineNodes.push(
+                    <div key={item.id} className="turn-timeline__activity">
+                      {rendered}
+                    </div>,
+                  )
+                }
+              }
+              bgIdx += 1
+              continue
+            }
+
+            // Collect contiguous main-agent collapsible steps (thoughts + tool calls)
+            // between two main texts or protected items into ONE discreet summary line.
+            const run: Array<Extract<TimelineRenderItem, { kind: 'thought' | 'activity' }>> = []
+            let lookahead = bgIdx
+            while (lookahead < bgEntries.length && bgEntries[lookahead].kind === 'collapsible') {
+              const col = bgEntries[lookahead]
+              if (col.kind === 'collapsible') {
+                run.push(col.item)
+              }
+              lookahead += 1
+            }
+
+            const stepEvents: ConversationActivityEvent[] = []
+            const thoughtItems: Array<Extract<TimelineRenderItem, { kind: 'thought' }>> = []
+            const detailNodes: ReactNode[] = []
+
+            for (const runItem of run) {
+              if (runItem.kind === 'thought') {
+                const isStreamingThought = runItem.thought.status === 'streaming' && !turnCompleted
+                if (runItem.thought.content.trim().length > 0 || isStreamingThought) {
+                  thoughtItems.push(runItem)
+                  detailNodes.push(
+                    <div key={runItem.id} className="turn-timeline__thought">
+                      <ThoughtBlock thought={runItem.thought} turnCompleted={turnCompleted} />
+                    </div>,
+                  )
+                }
+                continue
+              }
+              for (const ev of runItem.group.events) {
+                if (ev.kind === 'artifact' || isWaitingModelEvent(ev)) continue
+                if (isCodeToolEvent(ev, mode, permissionMode) || ev.kind === 'tool') {
+                  stepEvents.push(normalizeCodeToolEvent(ev, turnCompleted))
+                }
+              }
+              const rendered = renderTimelineGroup(runItem.group)
+              if (rendered !== null) {
+                detailNodes.push(
+                  <div key={runItem.id} className="turn-timeline__activity">
+                    {rendered}
+                  </div>,
+                )
+              }
+            }
+
+            if (detailNodes.length > 0) {
+              const hasFollowingText = bgEntries
+                .slice(lookahead)
+                .some((nextEntry) => nextEntry.item.kind === 'text')
+              const hasStreamingThought =
+                !turnCompleted &&
+                !hasFollowingText &&
+                thoughtItems.some((t) => t.thought.status === 'streaming')
+              const hasRunningTool =
+                !turnCompleted &&
+                !hasFollowingText &&
+                stepEvents.some((ev) => resolveVisualStatus(ev) === 'running')
+              const isSegmentRunning =
+                !turnCompleted &&
+                !hasFollowingText &&
+                (hasStreamingThought || hasRunningTool || stepEvents.length > 0)
+
+              let prefix: string
+              let countLabel = ''
+              let lastLabel = ''
+              if (stepEvents.length === 0) {
+                if (hasStreamingThought || (!turnCompleted && !hasFollowingText)) {
+                  prefix = 'Pensando'
+                } else {
+                  const totalDurationMs = thoughtItems.reduce(
+                    (acc, item) => acc + (typeof item.thought.durationMs === 'number' ? item.thought.durationMs : 0),
+                    0,
+                  )
+                  const durationSeconds =
+                    totalDurationMs >= 500 ? Math.max(1, Math.round(totalDurationMs / 1000)) : null
+                  prefix = durationSeconds !== null ? `Pensou por ${durationSeconds}s` : 'Pensou'
+                }
+              } else {
+                prefix = isSegmentRunning ? 'Trabalhando' : 'Concluído'
+                countLabel = formatMainStepsCount(stepEvents)
+                const latestStep =
+                  [...stepEvents].reverse().find((ev) => resolveVisualStatus(ev) === 'running') ??
+                  stepEvents[stepEvents.length - 1]
+                lastLabel = latestStep ? describeMainStepTarget(latestStep) : ''
+              }
+
+              const hasFailure = stepEvents.some(
+                (ev) => ev.type !== 'process.exited' && resolveVisualStatus(ev) === 'failed',
+              )
+
+              timelineNodes.push(
+                <MainStepsSummaryRow
+                  key={`main-steps:${run[0].id}`}
+                  prefix={prefix}
+                  countLabel={countLabel}
+                  lastLabel={lastLabel}
+                  running={isSegmentRunning}
+                  hasFailure={hasFailure}
+                >
+                  {detailNodes}
+                </MainStepsSummaryRow>,
+              )
+            }
+
+            bgIdx = lookahead
+          }
+
+          return timelineNodes
+        }
+
         let idx = 0
         while (idx < resolvedItems.length) {
           const item = resolvedItems[idx]
-          if (hideSubagentsInChat) {
-            if (item.kind === 'thought' && isSubagentThoughtHidden(item, primaryAgentId)) {
-              idx += 1
-              continue
-            }
-            if (
-              item.kind === 'activity' &&
-              isSubagentGroupHiddenInBackground(item.group, primaryAgentId, permissionMode)
-            ) {
-              idx += 1
-              continue
-            }
-          }
           if (item.kind === 'activity' && isSubagentActivityGroup(item.group)) {
             const subagentWave: Array<{ id: string; group: ActivityGroup; node: ReactNode }> = []
             const interstitialAgentNodes: ReactNode[] = []

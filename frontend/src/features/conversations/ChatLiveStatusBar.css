@@ -185,6 +185,11 @@ body.reduce-motion .chat-live-status.is-running .chat-live-status__dot {
   color: var(--orin-danger);
 }
 
+.chat-live-status__detail.is-release-failed {
+  color: var(--orin-warn);
+  font-weight: var(--orin-font-weight-medium, 500);
+}
+
 .chat-live-status__right {
   display: flex;
   align-items: center;

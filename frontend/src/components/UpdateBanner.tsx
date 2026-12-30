@@ -14,6 +14,7 @@ export type DesktopUpdate = {
 const DISMISSED_KEY = 'orin.update.dismissed-attempt'
 const DISMISSED_SERVER_KEY = 'orin.update.dismissed-server-release'
 const DISMISSED_RELEASE_KEY = 'orin.update.dismissed-release'
+export const UPDATED_NOTICE_AUTO_DISMISS_MS = 8_000
 
 function readStorage(key: string): string | null {
   try { return window.localStorage.getItem(key) } catch { return null }
@@ -120,6 +121,47 @@ export function UpdateBanner({ client: providedClient }: { client?: ApiClient } 
     return scheduleReloadAfterRestart()
   }, [desktop, restarting])
 
+  const state = status?.state ?? 'idle'
+  const version = status?.version ?? announced?.latestVersion ?? ''
+  const notice = attemptNotice(status, dismissed)
+  const isReadyForOtherVersion =
+    state === 'ready' && Boolean(version) && version !== status?.current_version
+  const isInProgress =
+    state === 'checking' ||
+    state === 'downloading' ||
+    state === 'verifying' ||
+    state === 'extracting' ||
+    state === 'validating'
+  const isShowingFailedJob = state === 'failed'
+  const completedNoticeKey =
+    canSelfUpdate &&
+    restarting !== 'restarting' &&
+    !isReadyForOtherVersion &&
+    !isInProgress &&
+    !isShowingFailedJob &&
+    notice?.attempt.status === 'updated'
+      ? notice.key
+      : null
+
+  useEffect(() => {
+    if (!completedNoticeKey) return undefined
+    const timer = window.setTimeout(() => {
+      writeStorage(DISMISSED_KEY, completedNoticeKey)
+      setDismissed(completedNoticeKey)
+    }, UPDATED_NOTICE_AUTO_DISMISS_MS)
+    return () => window.clearTimeout(timer)
+  }, [completedNoticeKey])
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === DISMISSED_KEY) {
+        setDismissed(event.newValue)
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
   if (!canSelfUpdate && !canShowServerNotice) return null
 
   async function restart() {
@@ -175,10 +217,6 @@ export function UpdateBanner({ client: providedClient }: { client?: ApiClient } 
       />
     )
   }
-
-  const state = status?.state ?? 'idle'
-  const version = status?.version ?? announced?.latestVersion ?? ''
-  const notice = attemptNotice(status, dismissed)
 
   function dismissRelease(targetVersion: string): void {
     const clean = targetVersion.trim()

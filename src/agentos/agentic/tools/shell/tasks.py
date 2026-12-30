@@ -280,7 +280,12 @@ class ShellTaskTools:
         if block and running:
             deadline = time.monotonic() + max(0, min(int(wait_seconds or 0), MAX_PROCESS_WAIT_SECONDS))
             next_progress = time.monotonic() + 5.0
-            while running and time.monotonic() < deadline and not self._cancel_requested():
+            while (
+                running
+                and time.monotonic() < deadline
+                and not self._cancel_requested()
+                and not self._release_to_background_requested()
+            ):
                 if pattern is not None and pattern.search(self._background_log_text(log_path)):
                     matched = True
                     break
@@ -314,6 +319,23 @@ class ShellTaskTools:
                 "output": tail, "command": str(info.get("command") or ""),
             },
         }
+
+    def _release_to_background_requested(self) -> bool:
+        """True when the person asked this conversation's main turn to go to the background.
+
+        Subagents never exit their own waits early on a main-turn release click.
+        """
+        if str(getattr(self, "_initiator_kind", "person") or "person").strip().lower() == "subagent":
+            return False
+        conv_id = str(getattr(self, "conversation_id", None) or getattr(self, "_conversation_id", None) or "").strip()
+        if not conv_id:
+            return False
+        try:
+            from agentos.agentic.background_agents import BACKGROUND_AGENTS
+
+            return bool(BACKGROUND_AGENTS.is_release_requested(conv_id))
+        except Exception:  # noqa: BLE001
+            return False
 
     def _agent_task_output(self, task_id: str, *, block: bool, wait_seconds: int) -> ToolOutcome:
         """TaskOutput for a background subagent: its current answer, after waiting when asked."""

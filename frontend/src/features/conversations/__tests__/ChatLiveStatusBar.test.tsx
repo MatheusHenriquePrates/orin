@@ -715,4 +715,95 @@ describe('ChatLiveStatusBar', () => {
     const detailEl = screen.getByTestId('chat-live-status-detail')
     expect(detailEl.textContent).not.toContain('SubagenteAntigo travado')
   })
+
+  it('shows "Jogar pro 2º plano" whenever Main is working with >= 1 running subagent and renders releasing/failed release states', () => {
+    const onRelease = vi.fn()
+    const activeTurn = {
+      turn_id: 'turn-work-sub',
+      state: 'running',
+      created_at: '2026-12-19T10:00:00Z',
+      started_at: '2026-12-19T10:00:00Z',
+      finished_at: null,
+      scheduled_by_schedule_id: null,
+      code_mode: 'code' as const,
+    }
+
+    const { rerender } = render(
+      <ChatLiveStatusBar
+        conversationId="conv-status-1"
+        conversation={makeConversation({ state: 'running', turns: [activeTurn] })}
+        activeTurn={activeTurn}
+        running={true}
+        stopping={false}
+        mode="terminal"
+        events={[]}
+        runningSubagentCount={2}
+        onReleaseToBackground={onRelease}
+      />,
+    )
+
+    // Even when Main is actively running terminal commands (not waiting_agent), button appears because subCount > 0.
+    const releaseBtn = screen.getByTestId('release-to-background-btn')
+    expect(releaseBtn).toHaveTextContent('Jogar pro 2º plano')
+    expect(releaseBtn).not.toBeDisabled()
+    fireEvent.click(releaseBtn)
+    expect(onRelease).toHaveBeenCalledTimes(1)
+
+    // While releasing: immediate "Soltando o chat…" feedback and button disabled.
+    rerender(
+      <ChatLiveStatusBar
+        conversationId="conv-status-1"
+        conversation={makeConversation({ state: 'running', turns: [activeTurn] })}
+        activeTurn={activeTurn}
+        running={true}
+        stopping={false}
+        mode="terminal"
+        events={[]}
+        runningSubagentCount={2}
+        releaseStatus="releasing"
+        onReleaseToBackground={onRelease}
+      />,
+    )
+
+    expect(screen.getByTestId('chat-live-status-bar')).toHaveAttribute('data-release-status', 'releasing')
+    expect(screen.getByTestId('chat-live-status-title')).toHaveTextContent('Soltando o chat…')
+    expect(screen.getByTestId('release-to-background-btn')).toBeDisabled()
+
+    // When backend replies released_wait: false with Main still working: explicit failure message, button re-enabled.
+    rerender(
+      <ChatLiveStatusBar
+        conversationId="conv-status-1"
+        conversation={makeConversation({ state: 'running', turns: [activeTurn] })}
+        activeTurn={activeTurn}
+        running={true}
+        stopping={false}
+        mode="terminal"
+        events={[]}
+        runningSubagentCount={2}
+        releaseStatus="failed"
+        onReleaseToBackground={onRelease}
+      />,
+    )
+
+    expect(screen.getByTestId('chat-live-status-bar')).toHaveAttribute('data-release-status', 'failed')
+    expect(screen.getByTestId('chat-live-status-detail')).toHaveTextContent('Não deu pra soltar agora')
+    expect(screen.getByTestId('release-to-background-btn')).not.toBeDisabled()
+
+    // Without running subagents and without waiting_agent, button is hidden.
+    rerender(
+      <ChatLiveStatusBar
+        conversationId="conv-status-1"
+        conversation={makeConversation({ state: 'running', turns: [activeTurn] })}
+        activeTurn={activeTurn}
+        running={true}
+        stopping={false}
+        mode="terminal"
+        events={[]}
+        runningSubagentCount={0}
+        onReleaseToBackground={onRelease}
+      />,
+    )
+
+    expect(screen.queryByTestId('release-to-background-btn')).not.toBeInTheDocument()
+  })
 })

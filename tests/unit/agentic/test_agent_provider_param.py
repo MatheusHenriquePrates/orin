@@ -195,11 +195,14 @@ def test_background_subagent_preserves_provider_routing(tmp_path: Path) -> None:
         routed.append((model_id, provider))
         return fake_codex
 
+    from agentos.agentic.background_watchdog import set_subagent_mode
+
     session = _make_session(
         tmp_path,
         child_provider_factory=factory,
         configured_providers=("anthropic", "openai-codex"),
     )
+    set_subagent_mode(str(session.turn["conversation_id"]), "inline")
     started = session._run_subagent(
         "general",
         "Execute em segundo plano",

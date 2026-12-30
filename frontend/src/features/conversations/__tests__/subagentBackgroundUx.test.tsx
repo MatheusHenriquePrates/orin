@@ -21,7 +21,11 @@ import {
   publishRunningSubagents,
 } from '../liveSubagentsStore'
 import { buildTurnTimeline } from '../turnTimelineFold'
-import { TurnTimeline } from '../TurnTimeline'
+import {
+  canonicalToolInvocationKey,
+  dedupeToolInvocationsInItems,
+  TurnTimeline,
+} from '../TurnTimeline'
 
 const MAIN = 'agent:conv-bg:main'
 
@@ -421,7 +425,7 @@ describe('TurnTimeline subagentDisplayMode filtering', () => {
     },
   ]
 
-  it('hides parallel-subagents-group, subagent-task-group, and subagent ThoughtBlock in background mode while preserving Main', () => {
+  it('hides parallel-subagents-group, subagent-task-group, and subagent ThoughtBlock in background mode while collapsing Main steps into one discreet row', () => {
     const items = buildTurnTimeline(mixedEvents, 'turn-1', 'msg-1', 'Resposta final do Main limpa.', true)
     const { rerender } = render(
       <TurnTimeline
@@ -435,15 +439,28 @@ describe('TurnTimeline subagentDisplayMode filtering', () => {
 
     expect(screen.queryByTestId('parallel-subagents-group')).not.toBeInTheDocument()
     expect(screen.queryByTestId('subagent-task-group')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('thought-block-completed')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('code-tool-call-block')).not.toBeInTheDocument()
+
+    // Main steps and thought collapse into a single discreet summary line above the visible text.
+    const summary = screen.getByTestId('main-steps-summary')
+    expect(summary).toHaveTextContent('Concluído')
+    expect(summary).toHaveTextContent('1 leitura')
+    expect(summary).toHaveTextContent('último: src/index.ts')
+    expect(summary).toHaveTextContent('Detalhes ▾')
+    expect(screen.getByText('Resposta final do Main limpa.')).toBeInTheDocument()
+
+    // Expanding Detalhes reveals Main's thought and tool card without ever revealing subagent noise.
+    fireEvent.click(screen.getByTestId('main-steps-summary-toggle'))
+    expect(screen.getByTestId('main-steps-summary-toggle')).toHaveTextContent('Recolher ▴')
     const bgThoughts = screen.getAllByTestId('thought-block-completed')
     expect(bgThoughts).toHaveLength(1)
     fireEvent.click(screen.getByTestId('thought-block-toggle'))
     expect(screen.getByText('Raciocínio do agente principal.')).toBeInTheDocument()
     expect(screen.queryByText('Pensamento interno do subagente Neon-1.')).not.toBeInTheDocument()
-    expect(screen.getByText('Resposta final do Main limpa.')).toBeInTheDocument()
     expect(screen.getByTestId('code-tool-call-block')).toHaveTextContent('src/index.ts')
 
-    // Switching to inline reveals both subagent cards and both thoughts (Main + Subagent).
+    // Switching to inline reveals both subagent cards and both thoughts (Main + Subagent) directly.
     rerender(
       <TurnTimeline
         items={items}
@@ -454,6 +471,7 @@ describe('TurnTimeline subagentDisplayMode filtering', () => {
       />,
     )
 
+    expect(screen.queryByTestId('main-steps-summary')).not.toBeInTheDocument()
     expect(screen.getByTestId('parallel-subagents-group')).toBeInTheDocument()
     expect(screen.getAllByTestId('subagent-task-group')).toHaveLength(2)
     expect(screen.getAllByTestId('thought-block-completed')).toHaveLength(2)
@@ -514,6 +532,12 @@ describe('TurnTimeline subagentDisplayMode filtering', () => {
       />,
     )
 
+    const summary = screen.getByTestId('main-steps-summary')
+    expect(summary).toHaveAttribute('data-running', 'true')
+    expect(summary).toHaveTextContent('Trabalhando')
+    expect(summary).toHaveTextContent('1 leitura')
+    expect(summary).toHaveTextContent('último: src/app.ts')
+    fireEvent.click(screen.getByTestId('main-steps-summary-toggle'))
     const bgBlocks = screen.getAllByTestId('code-tool-call-block')
     expect(bgBlocks).toHaveLength(1)
     expect(bgBlocks[0]).toHaveTextContent('src/app.ts')
@@ -534,6 +558,499 @@ describe('TurnTimeline subagentDisplayMode filtering', () => {
     expect(screen.getByTestId('code-tool-batch')).toHaveTextContent('Executou 10 ações')
     fireEvent.click(screen.getByTestId('code-tool-batch-toggle'))
     expect(screen.getAllByTestId('code-tool-call-block')).toHaveLength(10)
+  })
+
+  it('updates one discreet summary line in place during live work across stretches and keeps final Main text last', () => {
+    const makeCmd = (n: number, desc: string, running = false): ConversationActivityEvent => ({
+      eventId: `cmd-${n}`,
+      cursor: String(n + 1),
+      turnId: 'turn-live-clean',
+      agentId: MAIN,
+      kind: 'tool',
+      type: running ? 'tool.started' : 'tool.finished',
+      state: running ? 'working' : 'completed',
+      status: running ? 'running' : 'succeeded',
+      invocationId: `inv-cmd-${n}`,
+      toolName: 'run_command',
+      command: `echo step-${n}`,
+      description: desc,
+      summary: desc,
+      occurredAt: `2026-12-30T10:00:${String(n).padStart(2, '0')}Z`,
+    })
+
+    const liveEvents1: ConversationActivityEvent[] = [
+      {
+        eventId: 'th-live-1',
+        cursor: '1',
+        turnId: 'turn-live-clean',
+        agentId: MAIN,
+        kind: 'lifecycle',
+        type: 'agent.thought_delta',
+        state: 'working',
+        payload: { delta: 'Conferindo logs antes de responder.' },
+        summary: 'Pensando',
+        occurredAt: '2026-12-30T10:00:00Z',
+      },
+      makeCmd(1, 'Checar status dos agentes'),
+      makeCmd(2, 'Verificar atividade recente de cada Neon', true),
+    ]
+
+    const items1 = buildTurnTimeline(liveEvents1, 'turn-live-clean', 'msg-live', '', false)
+    const { container, rerender } = render(
+      <TurnTimeline
+        items={items1}
+        events={liveEvents1}
+        mode="code"
+        turnCompleted={false}
+        subagentDisplayMode="background"
+      />,
+    )
+
+    const initialSummaryNode = screen.getByTestId('main-steps-summary')
+    expect(initialSummaryNode).toHaveTextContent('Trabalhando')
+    expect(initialSummaryNode).toHaveTextContent('2 comandos')
+    expect(initialSummaryNode).toHaveTextContent('último: Verificar atividade recente de cada Neon')
+
+    // Adding a 3rd command updates the exact same DOM node in place.
+    const liveEvents2: ConversationActivityEvent[] = [
+      ...liveEvents1.slice(0, 2),
+      makeCmd(2, 'Verificar atividade recente de cada Neon', false),
+      makeCmd(3, 'Rodar verificação final', true),
+    ]
+    const items2 = buildTurnTimeline(liveEvents2, 'turn-live-clean', 'msg-live', '', false)
+    rerender(
+      <TurnTimeline
+        items={items2}
+        events={liveEvents2}
+        mode="code"
+        turnCompleted={false}
+        subagentDisplayMode="background"
+      />,
+    )
+
+    const updatedSummaryNode = screen.getByTestId('main-steps-summary')
+    expect(updatedSummaryNode).toBe(initialSummaryNode)
+    expect(updatedSummaryNode).toHaveTextContent('3 comandos')
+    expect(updatedSummaryNode).toHaveTextContent('último: Rodar verificação final')
+
+    // Now add two Main texts with a stretch of tools between them, plus trailing subagent noise.
+    const fullEvents: ConversationActivityEvent[] = [
+      ...liveEvents2.slice(0, 3),
+      makeCmd(3, 'Rodar verificação final', false),
+      {
+        eventId: 'txt-1',
+        cursor: '20',
+        turnId: 'turn-live-clean',
+        agentId: MAIN,
+        kind: 'message',
+        type: 'assistant.delta',
+        state: 'working',
+        content: 'Primeiro resumo do principal.',
+        summary: '',
+        occurredAt: '2026-12-30T10:00:20Z',
+      },
+      {
+        eventId: 'read-between-1',
+        cursor: '21',
+        turnId: 'turn-live-clean',
+        agentId: MAIN,
+        kind: 'tool',
+        type: 'tool.finished',
+        state: 'completed',
+        status: 'succeeded',
+        invocationId: 'inv-read-1',
+        toolName: 'read_file',
+        path: 'src/summary.ts',
+        summary: 'Leu src/summary.ts',
+        occurredAt: '2026-12-30T10:00:21Z',
+      },
+      {
+        eventId: 'txt-2',
+        cursor: '22',
+        turnId: 'turn-live-clean',
+        agentId: MAIN,
+        kind: 'message',
+        type: 'assistant.delta',
+        state: 'completed',
+        content: 'Texto final do principal por último.',
+        summary: '',
+        occurredAt: '2026-12-30T10:00:22Z',
+      },
+      {
+        eventId: 'sub-trailing',
+        cursor: '23',
+        turnId: 'turn-live-clean',
+        agentId: 'agent:conv-bg:sub-1',
+        parentAgentId: MAIN,
+        kind: 'tool',
+        type: 'tool.finished',
+        state: 'completed',
+        status: 'succeeded',
+        toolName: 'run_command',
+        command: 'echo late-sub',
+        summary: 'Subagente tardio',
+        occurredAt: '2026-12-30T10:00:23Z',
+      },
+    ]
+    const fullItems = buildTurnTimeline(
+      fullEvents,
+      'turn-live-clean',
+      'msg-live',
+      'Primeiro resumo do principal.Texto final do principal por último.',
+      true,
+    )
+    rerender(
+      <TurnTimeline
+        items={fullItems}
+        events={fullEvents}
+        mode="code"
+        turnCompleted={true}
+        subagentDisplayMode="background"
+      />,
+    )
+
+    const summaries = screen.getAllByTestId('main-steps-summary')
+    expect(summaries).toHaveLength(2)
+    expect(summaries[0]).toHaveTextContent('Concluído')
+    expect(summaries[0]).toHaveTextContent('3 comandos')
+    expect(summaries[1]).toHaveTextContent('1 leitura')
+    expect(summaries[1]).toHaveTextContent('src/summary.ts')
+    expect(screen.getByText('Primeiro resumo do principal.')).toBeInTheDocument()
+    expect(screen.getByText('Texto final do principal por último.')).toBeInTheDocument()
+
+    // Last rendered child inside turn-timeline must be the final Main text.
+    const timelineEl = container.querySelector('[data-testid="turn-timeline"]')!
+    const lastChild = timelineEl.lastElementChild!
+    expect(lastChild).toHaveClass('turn-timeline__text')
+    expect(lastChild).toHaveTextContent('Texto final do principal por último.')
+  })
+
+  it('never collapses user questions, tool approvals, plans, turn-stopping errors, delivered files, or generated images in background mode', () => {
+    const client = new ApiClient({
+      fetchImpl: vi.fn(async () => new Response('{}', { status: 200 })) as typeof fetch,
+    })
+    const liveEvents: ConversationActivityEvent[] = [
+      {
+        eventId: 'bg-normal-cmd',
+        cursor: '1',
+        turnId: 'turn-prot',
+        agentId: MAIN,
+        kind: 'tool',
+        type: 'tool.finished',
+        state: 'completed',
+        status: 'succeeded',
+        invocationId: 'inv-normal',
+        toolName: 'run_command',
+        description: 'Passo comum recolhível',
+        summary: 'Passo comum recolhível',
+        occurredAt: '2026-12-30T10:00:01Z',
+      },
+      {
+        eventId: 'bg-question',
+        cursor: '2',
+        turnId: 'turn-prot',
+        agentId: MAIN,
+        kind: 'tool',
+        type: 'tool.finished',
+        state: 'waiting_user',
+        toolName: 'ask_user',
+        summary: 'Pergunta para você',
+        questions: [
+          {
+            id: 'q1',
+            question: 'Qual opção você prefere?',
+            mode: 'single_choice',
+            options: [{ id: 'a', label: 'Opção A' }],
+          },
+        ],
+        occurredAt: '2026-12-30T10:00:02Z',
+      },
+      {
+        eventId: 'bg-perm',
+        cursor: '3',
+        turnId: 'turn-prot',
+        agentId: MAIN,
+        kind: 'tool',
+        type: 'tool.permission_required',
+        state: 'waiting_user',
+        toolName: 'run_command',
+        summary: 'Permissão necessária',
+        toolPermission: {
+          requestId: 'perm-1',
+          toolName: 'run_command',
+          command: 'rm -rf temp',
+          reason: 'Remover pasta temporária',
+          state: 'pending',
+        },
+        occurredAt: '2026-12-30T10:00:03Z',
+      },
+      {
+        eventId: 'bg-plan',
+        cursor: '4',
+        turnId: 'turn-prot',
+        agentId: MAIN,
+        kind: 'tool',
+        type: 'code_mode.plan_ready',
+        state: 'waiting_user',
+        toolName: 'exit_plan_mode',
+        planPath: '.orin/plan.md',
+        planContent: '# Plano de entrega\n1. Revisar',
+        planApproval: {
+          plan_path: '.orin/plan.md',
+          plan_content: '# Plano de entrega\n1. Revisar',
+        },
+        summary: 'Plano pronto',
+        occurredAt: '2026-12-30T10:00:04Z',
+      },
+      {
+        eventId: 'bg-file-delivered',
+        cursor: '5',
+        turnId: 'turn-prot',
+        agentId: MAIN,
+        kind: 'artifact',
+        type: 'artifact.created',
+        state: 'completed',
+        path: 'relatorio.pdf',
+        summary: 'Entregou relatorio.pdf',
+        payload: { workspace_file: { path: 'relatorio.pdf' } },
+        occurredAt: '2026-12-30T10:00:05Z',
+      },
+      {
+        eventId: 'bg-gen-image',
+        cursor: '6',
+        turnId: 'turn-prot',
+        agentId: MAIN,
+        kind: 'tool',
+        type: 'tool.finished',
+        state: 'completed',
+        status: 'succeeded',
+        toolName: 'codex_image',
+        toolKind: 'media',
+        path: 'banner.png',
+        summary: 'Imagem gerada banner.png',
+        payload: { image_path: 'banner.png' },
+        occurredAt: '2026-12-30T10:00:06Z',
+      },
+    ]
+
+    const liveItems = buildTurnTimeline(liveEvents, 'turn-prot', 'msg-prot', '', false)
+    const { rerender } = render(
+      <TurnTimeline
+        items={liveItems}
+        events={liveEvents}
+        conversationId="conv-bg"
+        client={client}
+        mode="code"
+        permissionMode="plan_mode"
+        turnCompleted={false}
+        openQuestionTurnIds={new Set(['turn-prot'])}
+        onAnswer={async () => {}}
+        subagentDisplayMode="background"
+      />,
+    )
+
+    // The ordinary command is collapsed in one discreet line.
+    const summary = screen.getByTestId('main-steps-summary')
+    expect(summary).toHaveTextContent('1 comando')
+    expect(screen.queryByTestId('main-steps-summary-body')).not.toBeInTheDocument()
+
+    // Protected items remain directly visible outside the collapsed details body.
+    expect(screen.getByText('Qual opção você prefere?')).toBeInTheDocument()
+    expect(screen.getByTestId('perm-receipt-pending')).toBeInTheDocument()
+    expect(screen.getByText(/Plano de entrega/i)).toBeInTheDocument()
+    expect(screen.getByText('relatorio.pdf')).toBeInTheDocument()
+    expect(screen.getByText(/banner\.png/i)).toBeInTheDocument()
+
+    // Turn-stopping error also remains visible directly in chat while ordinary commands stay collapsed.
+    const failedTurnEvents: ConversationActivityEvent[] = [
+      { ...liveEvents[0], turnId: 'turn-prot-fail' },
+      {
+        eventId: 'bg-turn-failed',
+        cursor: '7',
+        turnId: 'turn-prot-fail',
+        agentId: MAIN,
+        kind: 'lifecycle',
+        type: 'turn.failed',
+        state: 'failed',
+        summary: 'Falhou',
+        payload: { message: 'Limite de cota atingido' },
+        occurredAt: '2026-12-30T10:00:07Z',
+      },
+    ]
+    const failedItems = buildTurnTimeline(failedTurnEvents, 'turn-prot-fail', 'msg-prot-fail', '', true)
+    rerender(
+      <TurnTimeline
+        items={failedItems}
+        events={failedTurnEvents}
+        conversationId="conv-bg"
+        client={client}
+        mode="code"
+        turnCompleted={true}
+        subagentDisplayMode="background"
+      />,
+    )
+    expect(screen.getByTestId('main-steps-summary')).toHaveTextContent('1 comando')
+    expect(screen.getByText(/Limite de cota atingido/i)).toBeInTheDocument()
+  })
+
+  it('deduplicates repeated Main commands across interleaved subagent/thought splits by invocation_id and call_id', () => {
+    const startedEv: ConversationActivityEvent = {
+      eventId: 'ev-cmd-start',
+      cursor: '1',
+      turnId: 'turn-dedupe',
+      agentId: MAIN,
+      kind: 'tool',
+      type: 'tool.started',
+      state: 'working',
+      status: 'running',
+      invocationId: 'agentic-action:call-neon-42',
+      toolName: 'run_command',
+      command: 'git log --oneline -n 5',
+      description: 'Verificar atividade recente de cada Neon',
+      summary: 'Executando: Verificar atividade recente de cada Neon',
+      occurredAt: '2026-12-30T10:00:01Z',
+    }
+    const progressed1: ConversationActivityEvent = {
+      eventId: 'ev-cmd-prog-1',
+      cursor: '3',
+      turnId: 'turn-dedupe',
+      agentId: MAIN,
+      kind: 'tool',
+      type: 'tool.progressed',
+      state: 'working',
+      status: 'running',
+      invocationId: 'call-neon-42',
+      payload: { call_id: 'call-neon-42' },
+      toolName: 'run_command',
+      outputTail: 'linha 1',
+      summary: 'Executando: run_command',
+      occurredAt: '2026-12-30T10:00:03Z',
+    }
+    const subBetween: ConversationActivityEvent = {
+      eventId: 'ev-sub-mid',
+      cursor: '2',
+      turnId: 'turn-dedupe',
+      agentId: 'agent:conv-bg:sub-1',
+      agentName: 'Neon-1',
+      parentAgentId: MAIN,
+      kind: 'tool',
+      type: 'tool.finished',
+      state: 'completed',
+      status: 'succeeded',
+      invocationId: 'inv-sub-1',
+      toolName: 'read_file',
+      path: 'src/sub.ts',
+      summary: 'Leu src/sub.ts',
+      occurredAt: '2026-12-30T10:00:02Z',
+    }
+    const thoughtBetween: ConversationActivityEvent = {
+      eventId: 'ev-th-mid',
+      cursor: '4',
+      turnId: 'turn-dedupe',
+      agentId: MAIN,
+      kind: 'lifecycle',
+      type: 'agent.thought_delta',
+      state: 'working',
+      payload: { delta: 'Acompanhando saída.' },
+      summary: 'Pensando',
+      occurredAt: '2026-12-30T10:00:04Z',
+    }
+    const progressed2: ConversationActivityEvent = {
+      eventId: 'ev-cmd-prog-2',
+      cursor: '5',
+      turnId: 'turn-dedupe',
+      agentId: MAIN,
+      kind: 'tool',
+      type: 'tool.progressed',
+      state: 'working',
+      status: 'running',
+      invocationId: 'agentic-action:call-neon-42',
+      toolName: 'run_command',
+      outputTail: 'linha 1\nlinha 2',
+      summary: 'Executando: Verificar atividade recente de cada Neon',
+      occurredAt: '2026-12-30T10:00:05Z',
+    }
+
+    expect(canonicalToolInvocationKey(startedEv)).toBe(canonicalToolInvocationKey(progressed1))
+    expect(canonicalToolInvocationKey(startedEv)).toBe(canonicalToolInvocationKey(progressed2))
+
+    // Interleaved events cause buildTurnTimeline to split the live command across 3 separate activity items.
+    const rawItems = buildTurnTimeline(
+      [startedEv, subBetween, progressed1, thoughtBetween, progressed2],
+      'turn-dedupe',
+      'msg-dedupe',
+      '',
+      false,
+    )
+    const deduped = dedupeToolInvocationsInItems(rawItems)
+    const mainCmdEvents = deduped
+      .filter((item) => item.kind === 'activity' && item.group.agentId === MAIN)
+      .flatMap((item) => (item.kind === 'activity' ? item.group.events : []))
+    expect(mainCmdEvents).toHaveLength(1)
+    expect(mainCmdEvents[0].description).toBe('Verificar atividade recente de cada Neon')
+    expect(mainCmdEvents[0].outputTail).toBe('linha 1\nlinha 2')
+
+    // Distinct sequential calls reusing a synthetic id like tool-call:1 are NOT collapsed.
+    const synth1: ConversationActivityEvent = {
+      eventId: 'ev-s1',
+      cursor: '10',
+      turnId: 'turn-synth',
+      agentId: MAIN,
+      kind: 'tool',
+      type: 'tool.finished',
+      state: 'completed',
+      status: 'succeeded',
+      invocationId: 'tool-call:1',
+      toolName: 'read_file',
+      path: 'a.ts',
+      summary: 'Leu a.ts',
+    }
+    const synth2: ConversationActivityEvent = {
+      eventId: 'ev-s2',
+      cursor: '11',
+      turnId: 'turn-synth',
+      agentId: MAIN,
+      kind: 'tool',
+      type: 'tool.started',
+      state: 'working',
+      status: 'running',
+      invocationId: 'tool-call:1',
+      toolName: 'read_file',
+      path: 'b.ts',
+      summary: 'Lendo b.ts',
+    }
+    const synthItems = buildTurnTimeline([synth1, synth2], 'turn-synth', 'msg-synth', '', false)
+    const synthDeduped = dedupeToolInvocationsInItems(synthItems)
+    const synthEvents = synthDeduped.flatMap((item) => (item.kind === 'activity' ? item.group.events : []))
+    expect(synthEvents).toHaveLength(2)
+
+    // Rendering TurnTimeline in inline mode shows ONLY ONE Bash block for the repeated command.
+    const { rerender } = render(
+      <TurnTimeline
+        items={rawItems}
+        mode="code"
+        turnCompleted={false}
+        subagentDisplayMode="inline"
+      />,
+    )
+    const blocks = screen.getAllByTestId('code-tool-call-block')
+    const mainBashBlocks = blocks.filter((el) =>
+      (el.textContent ?? '').includes('Verificar atividade recente de cada Neon'),
+    )
+    expect(mainBashBlocks).toHaveLength(1)
+
+    // And in background mode, the summary line counts exactly 1 comando (not 3).
+    rerender(
+      <TurnTimeline
+        items={rawItems}
+        mode="code"
+        turnCompleted={false}
+        subagentDisplayMode="background"
+      />,
+    )
+    const bgSummary = screen.getByTestId('main-steps-summary')
+    expect(bgSummary).toHaveTextContent('1 comando')
+    expect(bgSummary).toHaveTextContent('último: Verificar atividade recente de cada Neon')
   })
 })
 
@@ -820,6 +1337,102 @@ describe('Composer subagent-mode-toggle', () => {
     expect(screen.getByTestId('subagent-mode-toggle')).toHaveTextContent('No chat')
     expect(screen.getByTestId('subagent-mode-toggle')).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByTestId('subagent-mode-toggle')).toHaveAttribute('data-subagent-mode', 'inline')
+  })
+
+  it('releases the chat instead of toggling off when running in background with active subagents, with clear tooltips for each state', () => {
+    const onToggle = vi.fn()
+    const onRelease = vi.fn()
+    const { rerender } = render(
+      <ThemeProvider>
+        <I18nProvider initialLocale="pt-BR">
+          <Composer
+            value=""
+            onChange={() => {}}
+            onSubmit={() => {}}
+            running={true}
+            stopTooltip="Parar só o principal (os subagentes continuam em 2º plano)"
+            subagentModeControl={{
+              mode: 'background',
+              runningSubagents: 2,
+              onToggle,
+              onReleaseToBackground: onRelease,
+            }}
+          />
+        </I18nProvider>
+      </ThemeProvider>,
+    )
+
+    const toggle = screen.getByTestId('subagent-mode-toggle')
+    expect(toggle).toHaveAttribute('data-click-action', 'release')
+    expect(toggle).toHaveAttribute(
+      'title',
+      'Soltar o chat agora mantendo os subagentes rodando em segundo plano',
+    )
+    fireEvent.click(toggle)
+    expect(onRelease).toHaveBeenCalledTimes(1)
+    expect(onToggle).not.toHaveBeenCalled()
+
+    const stopBtn = screen.getByRole('button', {
+      name: 'Parar só o principal (os subagentes continuam em 2º plano)',
+    })
+    expect(stopBtn).toHaveAttribute(
+      'title',
+      'Parar só o principal (os subagentes continuam em 2º plano)',
+    )
+
+    // Inline + running: tooltip says it turns on 2º plano and releases chat.
+    rerender(
+      <ThemeProvider>
+        <I18nProvider initialLocale="pt-BR">
+          <Composer
+            value=""
+            onChange={() => {}}
+            onSubmit={() => {}}
+            running={true}
+            subagentModeControl={{
+              mode: 'inline',
+              runningSubagents: 2,
+              onToggle,
+              onReleaseToBackground: onRelease,
+            }}
+          />
+        </I18nProvider>
+      </ThemeProvider>,
+    )
+    const inlineRunningToggle = screen.getByTestId('subagent-mode-toggle')
+    expect(inlineRunningToggle).toHaveAttribute('data-click-action', 'background')
+    expect(inlineRunningToggle).toHaveAttribute(
+      'title',
+      'Mostrando no chat — clique para ligar o 2º plano e soltar o chat',
+    )
+    fireEvent.click(inlineRunningToggle)
+    expect(onToggle).toHaveBeenCalledTimes(1)
+
+    // Idle + background: tooltip says it toggles back to chat.
+    rerender(
+      <ThemeProvider>
+        <I18nProvider initialLocale="pt-BR">
+          <Composer
+            value=""
+            onChange={() => {}}
+            onSubmit={() => {}}
+            running={false}
+            subagentModeControl={{
+              mode: 'background',
+              runningSubagents: 2,
+              onToggle,
+              onReleaseToBackground: onRelease,
+            }}
+          />
+        </I18nProvider>
+      </ThemeProvider>,
+    )
+    const idleBgToggle = screen.getByTestId('subagent-mode-toggle')
+    expect(idleBgToggle).toHaveAttribute('data-click-action', 'inline')
+    expect(idleBgToggle).toHaveAttribute(
+      'title',
+      'Modo 2º plano ativo — clique para mostrar os passos no chat',
+    )
   })
 })
 
@@ -1139,5 +1752,594 @@ describe('ConversationPane subagent background integration', () => {
       expect(pulse?.textContent ?? '').not.toContain('Executando comandos')
       expect(pulse?.textContent ?? '').not.toContain('Executando teste do subagente')
     })
+  })
+
+  it('releases chat without turning off background mode, handles released_wait true/false, and stops only Main with keep_subagents', async () => {
+    const convId = 'conv-live-release'
+    window.localStorage.removeItem(`orin.subagentDisplayMode.${convId}`)
+    const modePutCalls: Array<{ mode?: string; release_waiting?: boolean }> = []
+    const cancelBodies: Array<Record<string, unknown>> = []
+    let nextReleasedWait = true
+    let resolvePendingPut: ((value: Response) => void) | null = null
+
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = typeof input === 'string' ? input : String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.includes('/events?')) {
+        const body = new ReadableStream<Uint8Array>({ start() {} })
+        return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url.endsWith('/subagents/mode') && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            conversation_id: convId,
+            mode: 'background',
+            default_mode: 'background',
+            has_active_wait: false,
+            running_subagents: 2,
+            stalled_subagents: 0,
+            failed_subagents: 0,
+            watchdog_active: true,
+            last_watchdog_check_at: null,
+          }),
+          { headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/subagents/mode') && method === 'PUT') {
+        const parsed = typeof init?.body === 'string' ? JSON.parse(init.body) : {}
+        modePutCalls.push(parsed)
+        const responsePayload = JSON.stringify({
+          conversation_id: convId,
+          mode: parsed.mode ?? 'background',
+          default_mode: 'background',
+          has_active_wait: !nextReleasedWait,
+          running_subagents: 2,
+          stalled_subagents: 0,
+          failed_subagents: 0,
+          watchdog_active: true,
+          last_watchdog_check_at: null,
+          released_wait: nextReleasedWait,
+        })
+        if (resolvePendingPut === null && modePutCalls.length === 1) {
+          return new Promise<Response>((resolve) => {
+            resolvePendingPut = resolve
+          })
+        }
+        return new Response(responsePayload, { headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url.endsWith('/cancel') && method === 'POST') {
+        const parsed = typeof init?.body === 'string' ? JSON.parse(init.body) : {}
+        cancelBodies.push(parsed)
+        return new Response(JSON.stringify({ cancelling: ['turn-live'] }), {
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes(`/v1/conversations/${convId}`)) {
+        if (url.endsWith('/agent-runs')) {
+          return new Response(
+            JSON.stringify({
+              conversation_id: convId,
+              runs: [
+                { agent_id: `agent:${convId}:sub-1`, state: 'running', parent_agent_id: `agent:${convId}:main` },
+                { agent_id: `agent:${convId}:sub-2`, state: 'running', parent_agent_id: `agent:${convId}:main` },
+              ],
+            }),
+            { headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (url.endsWith('/queue')) {
+          return new Response(JSON.stringify({ items: [] }), {
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        if (url.endsWith('/permissions')) {
+          return new Response(JSON.stringify({ grants: [] }), {
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(
+          JSON.stringify({
+            conversation_id: convId,
+            title: 'Sessão com 2 subagentes',
+            mode: 'code',
+            state: 'running',
+            provider: 'openai',
+            model_id: 'gpt-test',
+            project_id: null,
+            messages: [
+              {
+                message_id: 'm-u1',
+                turn_id: 'turn-live',
+                role: 'user',
+                content: 'Execute as tarefas.',
+                status: 'completed',
+                retryable: false,
+              },
+            ],
+            activities: [
+              {
+                event_id: 'ev-main-cmd',
+                cursor: '1',
+                turn_id: 'turn-live',
+                agent_id: `agent:${convId}:main`,
+                event_type: 'tool.started',
+                summary: 'Rodando checagem do principal',
+                occurred_at: '2026-12-30T10:00:01Z',
+                payload: {
+                  tool_name: 'run_command',
+                  tool_kind: 'terminal',
+                  description: 'Rodando checagem do principal',
+                  state: 'working',
+                },
+              },
+            ],
+            turns: [
+              {
+                turn_id: 'turn-live',
+                state: 'running',
+                created_at: '2026-12-30T10:00:00Z',
+                started_at: '2026-12-30T10:00:00Z',
+                finished_at: null,
+                scheduled_by_schedule_id: null,
+                code_mode: 'code',
+              },
+            ],
+          }),
+          { headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/v1/conversations')) {
+        return new Response(JSON.stringify({ items: [] }), {
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/v1/projects/sidebar')) {
+        return new Response(JSON.stringify({ items: [] }), {
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify({}), {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    })
+
+    const client = new ApiClient({ baseUrl: 'http://127.0.0.1:49200', fetchImpl })
+
+    render(
+      <ThemeProvider>
+        <I18nProvider initialLocale="pt-BR">
+          <MemoryRouter>
+            <ConversationPane conversationId={convId} client={client} variant="page" />
+          </MemoryRouter>
+        </I18nProvider>
+      </ThemeProvider>,
+    )
+
+    // Item 4: "Jogar pro 2º plano" appears even while Main is executing terminal command (not waiting) because subCount > 0.
+    const releaseBtn = await screen.findByTestId('release-to-background-btn')
+    expect(releaseBtn).toHaveTextContent('Jogar pro 2º plano')
+
+    // Item 3: clicking bottom bar button in background+running+subagents releases chat and NEVER turns off background.
+    const modeToggle = screen.getByTestId('subagent-mode-toggle')
+    expect(modeToggle).toHaveTextContent('2º plano')
+    expect(modeToggle).toHaveAttribute('data-click-action', 'release')
+
+    fireEvent.click(modeToggle)
+
+    // Item 5: immediate "Soltando o chat…" feedback BEFORE PUT resolves.
+    await waitFor(() => {
+      expect(screen.getByTestId('chat-live-status-title')).toHaveTextContent('Soltando o chat…')
+    })
+    expect(screen.getByTestId('subagent-mode-toggle')).toHaveTextContent('2º plano')
+    expect(modePutCalls[0]).toEqual({ mode: 'background', release_waiting: true })
+
+    // Resolve first PUT with released_wait: true -> keeps showing "Soltando o chat…" while turn is still running.
+    await waitFor(() => expect(resolvePendingPut).not.toBeNull())
+    resolvePendingPut!(
+      new Response(
+        JSON.stringify({
+          conversation_id: convId,
+          mode: 'background',
+          default_mode: 'background',
+          has_active_wait: false,
+          running_subagents: 2,
+          stalled_subagents: 0,
+          failed_subagents: 0,
+          watchdog_active: true,
+          last_watchdog_check_at: null,
+          released_wait: true,
+        }),
+        { headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('chat-live-status-bar')).toHaveAttribute('data-release-status', 'releasing')
+      expect(screen.getByTestId('chat-live-status-title')).toHaveTextContent('Soltando o chat…')
+    })
+
+    // Item 6: red Stop button in background mode with running subagents stops ONLY Main ({ keep_subagents: true }).
+    const stopBtn = await screen.findByRole('button', {
+      name: 'Parar só o principal (os subagentes continuam em 2º plano)',
+    })
+    expect(stopBtn).toHaveAttribute(
+      'title',
+      'Parar só o principal (os subagentes continuam em 2º plano)',
+    )
+    fireEvent.click(stopBtn)
+    await waitFor(() => expect(cancelBodies).toHaveLength(1))
+    expect(cancelBodies[0]).toEqual({ keep_subagents: true })
+  })
+
+  it('shows "Não deu pra soltar agora" when PUT /subagents/mode returns released_wait: false while Main is still running', async () => {
+    const convId = 'conv-release-fail'
+    window.localStorage.removeItem(`orin.subagentDisplayMode.${convId}`)
+
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = typeof input === 'string' ? input : String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.includes('/events?')) {
+        const body = new ReadableStream<Uint8Array>({ start() {} })
+        return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url.endsWith('/subagents/mode') && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            conversation_id: convId,
+            mode: 'background',
+            default_mode: 'background',
+            has_active_wait: false,
+            running_subagents: 1,
+            stalled_subagents: 0,
+            failed_subagents: 0,
+            watchdog_active: true,
+            last_watchdog_check_at: null,
+          }),
+          { headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/subagents/mode') && method === 'PUT') {
+        return new Response(
+          JSON.stringify({
+            conversation_id: convId,
+            mode: 'background',
+            default_mode: 'background',
+            has_active_wait: false,
+            running_subagents: 1,
+            stalled_subagents: 0,
+            failed_subagents: 0,
+            watchdog_active: true,
+            last_watchdog_check_at: null,
+            released_wait: false,
+          }),
+          { headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes(`/v1/conversations/${convId}`)) {
+        if (url.endsWith('/agent-runs')) {
+          return new Response(
+            JSON.stringify({
+              conversation_id: convId,
+              runs: [{ agent_id: `agent:${convId}:sub-1`, state: 'running', parent_agent_id: `agent:${convId}:main` }],
+            }),
+            { headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (url.endsWith('/queue')) {
+          return new Response(JSON.stringify({ items: [] }), { headers: { 'Content-Type': 'application/json' } })
+        }
+        if (url.endsWith('/permissions')) {
+          return new Response(JSON.stringify({ grants: [] }), { headers: { 'Content-Type': 'application/json' } })
+        }
+        return new Response(
+          JSON.stringify({
+            conversation_id: convId,
+            title: 'Falha ao soltar',
+            mode: 'code',
+            state: 'running',
+            provider: 'openai',
+            model_id: 'gpt-test',
+            project_id: null,
+            messages: [
+              {
+                message_id: 'm-u1',
+                turn_id: 'turn-live',
+                role: 'user',
+                content: 'Trabalhe.',
+                status: 'completed',
+                retryable: false,
+              },
+            ],
+            activities: [],
+            turns: [
+              {
+                turn_id: 'turn-live',
+                state: 'running',
+                created_at: '2026-12-30T10:00:00Z',
+                started_at: '2026-12-30T10:00:00Z',
+                finished_at: null,
+                scheduled_by_schedule_id: null,
+                code_mode: 'code',
+              },
+            ],
+          }),
+          { headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/v1/conversations')) {
+        return new Response(JSON.stringify({ items: [] }), { headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url.endsWith('/v1/projects/sidebar')) {
+        return new Response(JSON.stringify({ items: [] }), { headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({}), { headers: { 'Content-Type': 'application/json' } })
+    })
+
+    const client = new ApiClient({ baseUrl: 'http://127.0.0.1:49200', fetchImpl })
+
+    render(
+      <ThemeProvider>
+        <I18nProvider initialLocale="pt-BR">
+          <MemoryRouter>
+            <ConversationPane conversationId={convId} client={client} variant="page" />
+          </MemoryRouter>
+        </I18nProvider>
+      </ThemeProvider>,
+    )
+
+    const releaseBtn = await screen.findByTestId('release-to-background-btn')
+    fireEvent.click(releaseBtn)
+
+    await waitFor(() => {
+      expect(screen.getByTestId('chat-live-status-bar')).toHaveAttribute('data-release-status', 'failed')
+      expect(screen.getByTestId('chat-live-status-detail')).toHaveTextContent('Não deu pra soltar agora')
+    })
+    expect(screen.getByTestId('subagent-mode-toggle')).toHaveTextContent('2º plano')
+    expect(screen.getByTestId('release-to-background-btn')).not.toBeDisabled()
+  })
+
+  it('stops normally without keep_subagents when no subagent is running in background mode', async () => {
+    const convId = 'conv-stop-all'
+    window.localStorage.removeItem(`orin.subagentDisplayMode.${convId}`)
+    const cancelBodies: Array<Record<string, unknown>> = []
+
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = typeof input === 'string' ? input : String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.includes('/events?')) {
+        const body = new ReadableStream<Uint8Array>({ start() {} })
+        return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url.endsWith('/subagents/mode') && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            conversation_id: convId,
+            mode: 'background',
+            default_mode: 'background',
+            has_active_wait: false,
+            running_subagents: 0,
+            stalled_subagents: 0,
+            failed_subagents: 0,
+            watchdog_active: false,
+            last_watchdog_check_at: null,
+          }),
+          { headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/cancel') && method === 'POST') {
+        const parsed = typeof init?.body === 'string' ? JSON.parse(init.body) : {}
+        cancelBodies.push(parsed)
+        return new Response(JSON.stringify({ cancelling: ['turn-solo'] }), {
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes(`/v1/conversations/${convId}`)) {
+        if (url.endsWith('/agent-runs')) {
+          return new Response(JSON.stringify({ conversation_id: convId, runs: [] }), {
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        if (url.endsWith('/queue')) {
+          return new Response(JSON.stringify({ items: [] }), { headers: { 'Content-Type': 'application/json' } })
+        }
+        if (url.endsWith('/permissions')) {
+          return new Response(JSON.stringify({ grants: [] }), { headers: { 'Content-Type': 'application/json' } })
+        }
+        return new Response(
+          JSON.stringify({
+            conversation_id: convId,
+            title: 'Sem subagente',
+            mode: 'code',
+            state: 'running',
+            provider: 'openai',
+            model_id: 'gpt-test',
+            project_id: null,
+            messages: [
+              {
+                message_id: 'm-u1',
+                turn_id: 'turn-solo',
+                role: 'user',
+                content: 'Trabalhe sozinho.',
+                status: 'completed',
+                retryable: false,
+              },
+            ],
+            activities: [],
+            turns: [
+              {
+                turn_id: 'turn-solo',
+                state: 'running',
+                created_at: '2026-12-30T10:00:00Z',
+                started_at: '2026-12-30T10:00:00Z',
+                finished_at: null,
+                scheduled_by_schedule_id: null,
+                code_mode: 'code',
+              },
+            ],
+          }),
+          { headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/v1/conversations')) {
+        return new Response(JSON.stringify({ items: [] }), { headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url.endsWith('/v1/projects/sidebar')) {
+        return new Response(JSON.stringify({ items: [] }), { headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({}), { headers: { 'Content-Type': 'application/json' } })
+    })
+
+    const client = new ApiClient({ baseUrl: 'http://127.0.0.1:49200', fetchImpl })
+
+    render(
+      <ThemeProvider>
+        <I18nProvider initialLocale="pt-BR">
+          <MemoryRouter>
+            <ConversationPane conversationId={convId} client={client} variant="page" />
+          </MemoryRouter>
+        </I18nProvider>
+      </ThemeProvider>,
+    )
+
+    const stopBtn = await screen.findByRole('button', { name: 'Parar execução' })
+    expect(stopBtn).toHaveAttribute('title', 'Parar execução')
+    fireEvent.click(stopBtn)
+    await waitFor(() => expect(cancelBodies).toHaveLength(1))
+    expect(cancelBodies[0]).toEqual({})
+  })
+
+  it('turns on background mode and releases chat when clicking bottom bar button in inline mode while running', async () => {
+    const convId = 'conv-inline-to-bg'
+    window.localStorage.setItem(`orin.subagentDisplayMode.${convId}`, 'inline')
+    const modePutCalls: Array<{ mode?: string; release_waiting?: boolean }> = []
+
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = typeof input === 'string' ? input : String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (url.includes('/events?')) {
+        const body = new ReadableStream<Uint8Array>({ start() {} })
+        return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url.endsWith('/subagents/mode') && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            conversation_id: convId,
+            mode: 'inline',
+            default_mode: 'background',
+            has_active_wait: false,
+            running_subagents: 2,
+            stalled_subagents: 0,
+            failed_subagents: 0,
+            watchdog_active: true,
+            last_watchdog_check_at: null,
+          }),
+          { headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/subagents/mode') && method === 'PUT') {
+        const parsed = typeof init?.body === 'string' ? JSON.parse(init.body) : {}
+        modePutCalls.push(parsed)
+        return new Response(
+          JSON.stringify({
+            conversation_id: convId,
+            mode: 'background',
+            default_mode: 'background',
+            has_active_wait: false,
+            running_subagents: 2,
+            stalled_subagents: 0,
+            failed_subagents: 0,
+            watchdog_active: true,
+            last_watchdog_check_at: null,
+            released_wait: true,
+          }),
+          { headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes(`/v1/conversations/${convId}`)) {
+        if (url.endsWith('/agent-runs')) {
+          return new Response(
+            JSON.stringify({
+              conversation_id: convId,
+              runs: [
+                { agent_id: `agent:${convId}:sub-1`, state: 'running', parent_agent_id: `agent:${convId}:main` },
+                { agent_id: `agent:${convId}:sub-2`, state: 'running', parent_agent_id: `agent:${convId}:main` },
+              ],
+            }),
+            { headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (url.endsWith('/queue')) {
+          return new Response(JSON.stringify({ items: [] }), { headers: { 'Content-Type': 'application/json' } })
+        }
+        if (url.endsWith('/permissions')) {
+          return new Response(JSON.stringify({ grants: [] }), { headers: { 'Content-Type': 'application/json' } })
+        }
+        return new Response(
+          JSON.stringify({
+            conversation_id: convId,
+            title: 'Inline para 2o plano',
+            mode: 'code',
+            state: 'running',
+            provider: 'openai',
+            model_id: 'gpt-test',
+            project_id: null,
+            messages: [
+              {
+                message_id: 'm-u1',
+                turn_id: 'turn-in',
+                role: 'user',
+                content: 'Trabalhe.',
+                status: 'completed',
+                retryable: false,
+              },
+            ],
+            activities: [],
+            turns: [
+              {
+                turn_id: 'turn-in',
+                state: 'running',
+                created_at: '2026-12-30T10:00:00Z',
+                started_at: '2026-12-30T10:00:00Z',
+                finished_at: null,
+                scheduled_by_schedule_id: null,
+                code_mode: 'code',
+              },
+            ],
+          }),
+          { headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/v1/conversations')) {
+        return new Response(JSON.stringify({ items: [] }), { headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url.endsWith('/v1/projects/sidebar')) {
+        return new Response(JSON.stringify({ items: [] }), { headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({}), { headers: { 'Content-Type': 'application/json' } })
+    })
+
+    const client = new ApiClient({ baseUrl: 'http://127.0.0.1:49200', fetchImpl })
+
+    render(
+      <ThemeProvider>
+        <I18nProvider initialLocale="pt-BR">
+          <MemoryRouter>
+            <ConversationPane conversationId={convId} client={client} variant="page" />
+          </MemoryRouter>
+        </I18nProvider>
+      </ThemeProvider>,
+    )
+
+    const toggle = await screen.findByTestId('subagent-mode-toggle')
+    await waitFor(() => expect(toggle).toHaveTextContent('No chat'))
+    expect(toggle).toHaveAttribute('data-click-action', 'background')
+
+    fireEvent.click(toggle)
+
+    await waitFor(() => {
+      expect(screen.getByTestId('subagent-mode-toggle')).toHaveTextContent('2º plano')
+      expect(screen.getByTestId('chat-live-status-title')).toHaveTextContent('Soltando o chat…')
+    })
+    expect(modePutCalls[0]).toEqual({ mode: 'background', release_waiting: true })
   })
 })

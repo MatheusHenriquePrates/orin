@@ -87,7 +87,10 @@ def _register_fake_bg_agent(
 
 
 def test_check_subagent_many_waits_once_and_returns_running_when_one_still_runs(tmp_path: Path) -> None:
+    from agentos.agentic.background_watchdog import set_subagent_mode
+
     session, engine = _make_session(tmp_path)
+    set_subagent_mode(str(session.turn["conversation_id"]), "inline", engine=engine)
     try:
         fut1: Future[ToolOutcome] = Future()
         fut2: Future[ToolOutcome] = Future()
