@@ -24,6 +24,7 @@ const {
 } = require('./update_helpers.cjs')
 const { createVoiceOwnerTracker } = require('./voice_owners.cjs')
 const { configureWindowsGpuSwitches } = require('./gpu_flags.cjs')
+const { attachContextMenu } = require('./context_menu.cjs')
 const { buildOrinPcWindowOptions, createOrinPcWindowController } = require('./orin_pc_window.cjs')
 const {
   applyWindowTheme,
@@ -245,6 +246,7 @@ app.whenReady().then(async () => {
   protectNavigation(mainWindow)
   attachRecoveryHandlers(mainWindow)
   attachVisualReloadShortcuts(mainWindow)
+  attachContextMenu(mainWindow, { Menu, clipboard })
   const mainWindowSenderId = mainWindow.webContents && typeof mainWindow.webContents.id === 'number'
     ? mainWindow.webContents.id
     : 'main-window'

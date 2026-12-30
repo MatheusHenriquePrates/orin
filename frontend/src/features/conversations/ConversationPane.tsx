@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer,
 import { Link, MemoryRouter, useInRouterContext, useLocation, useNavigate } from 'react-router-dom'
 import { createBrowserApiClient, type ApiClient } from '../../api/client'
 import {
-  cancelConversation, deferConversationQueuedInput, getConversationSubagentMode, isPulseOrFriendMode, listConversations, moveConversationToProject, sendConversationAgentMessage, sendConversationMessage, setConversationSubagentMode, startConversationPreview, stopConversationAgent, updateConversationPermissionMode,
+  cancelConversation, deferConversationQueuedInput, getConversationSubagentMode, isPulseOrFriendMode, listConversations, listOlderConversationMessages, moveConversationToProject, sendConversationAgentMessage, sendConversationMessage, setConversationSubagentMode, startConversationPreview, stopConversationAgent, updateConversationPermissionMode,
   type Conversation, type ConversationMessage, type ConversationMode, type MessageAttachment, type SubagentDisplayMode,
   } from '../../api/conversations'
 import type { PulseInstance } from '../../api/pulses'
@@ -211,6 +211,8 @@ function chooseVisionModel(candidates: ProviderModel[], turnProvider: string, ov
 const MANAGED_WORKSPACE: WorkspaceState = { kind: 'managed', path: null, folderName: null, scope: 'chat', projectName: null }
 
 const RUNNING_STATES = new Set(['queued', 'starting', 'running', 'streaming', 'cancelling'])
+const LIVE_TURN_CHECK_TIMEOUT_MS = 2_000
+const NEWEST_MESSAGE_CURSOR = 2_147_483_647
 
 
 function asProviderName(value: string): SelectionProvider | null {
@@ -2255,6 +2257,27 @@ function ConversationPaneInner({
       }
       return
     }
+    if (!preserveComposer && !afterStop && liveModeOverride !== true) {
+      // This screen can still show the chat as idle while the server already runs a turn (a tab restored from the
+      // cache, or queued text the server just made the next turn). Sent as a new message, the text would wait
+      // behind that whole turn and slide down as its steps arrive: the live turn reads it from the queue instead.
+      setError(null)
+      if (text.length <= MAX_MESSAGE_CHARACTERS) {
+        setMessage('')
+        setPendingUserMessage({ message_id: pendingMessageId(), role: 'user', content: text, status: 'completed', retryable: false, attachments: [], command: null })
+      }
+      if (await serverHasLiveTurn()) {
+        setPendingUserMessage(null)
+        if (text.startsWith('/')) {
+          setMessage(text)
+          setCommandNotice('Espere o turno atual terminar para executar este comando/skill.')
+        } else {
+          await queueText(text, readyUploads)
+        }
+        await loadSnapshot(false).catch(() => undefined)
+        return
+      }
+    }
     if (text.length > MAX_MESSAGE_CHARACTERS) {
       await sendOversizedTextAutomatically(text, readyUploads, liveModeOverride, preserveComposer)
       return
@@ -2363,12 +2386,31 @@ function ConversationPaneInner({
     }
   }, [client, conversation?.turns, conversationId, loadSnapshot, stopping])
 
+  /** Whether the server has a turn of this chat running or waiting to run; an unreachable server answers no. */
+  async function serverHasLiveTurn(): Promise<boolean> {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), LIVE_TURN_CHECK_TIMEOUT_MS)
+    try {
+      // Only the newest message and its turn: a small answer, unlike reading the whole conversation again.
+      const newest = await listOlderConversationMessages(client, conversationId, NEWEST_MESSAGE_CURSOR, 1, controller.signal)
+      return newest.turns.some((turn) => RUNNING_STATES.has(turn.state))
+    } catch {
+      return false
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   /** W7: Enter (or queue button) while a turn runs queues text and/or attachments for it. */
   async function queueMessage() {
     const text = message.trim()
     const readyUploads = readyUploadIds()
     if (!attachmentsReady) return
     if ((!text && readyUploads.length === 0) || text.startsWith('/')) return
+    await queueText(text, readyUploads)
+  }
+
+  async function queueText(text: string, readyUploads: string[]) {
     setMessage('')
     setError(null)
     let oversizedUploadId: string | null = null

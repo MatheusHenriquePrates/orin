@@ -50,6 +50,8 @@ export const SNAPSHOT_LOAD_TIMEOUT_MS = 20_000
 export const INITIAL_MESSAGE_WINDOW = 40
 export const MESSAGE_WINDOW_STEP = 40
 
+const STARTED_TURN_SYNC_DELAY_MS = 250
+
 export function conversationLoadHeadline(error: unknown): string {
   if (error instanceof ApiError && error.status === 404) return 'Esta conversa não está disponível neste workspace.'
   if (error instanceof ApiError && error.code === 'request_timeout') {
@@ -185,6 +187,7 @@ export function useConversationStream({
     loadingOlderMessagesRef.current = false
   }, [conversationId])
 
+  const knownTurnIdsRef = useRef<Set<string>>(new Set())
   const loadSnapshot = useCallback(async (
     resetActivity: boolean,
     signal?: AbortSignal,
@@ -196,6 +199,7 @@ export function useConversationStream({
       ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     })
     if (signal?.aborted) return next
+    knownTurnIdsRef.current = new Set(next.turns.map((turn) => turn.turn_id))
     if (resetActivity) {
       setHistoricalMessageIds(new Set(next.messages.map((m) => m.message_id)))
       setConversation(next)
@@ -492,7 +496,20 @@ export function useConversationStream({
     let timer: number | undefined
     let attempts = 0
     let releaseLoadPriority: (() => void) | null = null
+    let turnSyncTimer: number | undefined
     const controller = new AbortController()
+
+    // A turn the server started on its own (queued text made the next turn, a subagent's report) is not in the
+    // loaded conversation: without reading it again the chat looks idle while that turn works. The short delay
+    // joins the events of one start and skips the read when the send itself already brought the turn.
+    const syncStartedTurn = (turnId: string) => {
+      if (cancelled || turnSyncTimer !== undefined || knownTurnIdsRef.current.has(turnId)) return
+      turnSyncTimer = window.setTimeout(() => {
+        turnSyncTimer = undefined
+        if (cancelled || knownTurnIdsRef.current.has(turnId)) return
+        void loadSnapshot(false, controller.signal).catch(() => undefined)
+      }, STARTED_TURN_SYNC_DELAY_MS)
+    }
 
     const reconnect = async (): Promise<void> => {
       if (cancelled) return
@@ -504,6 +521,7 @@ export function useConversationStream({
             dispatch({ type: 'event', event })
             if ((event.type === 'turn.started' || event.type === 'TURN_STARTED') && !event.parentAgentId) {
               noticeSchedulerRef.current?.cancelConversation(conversationId)
+              if (event.turnId) syncStartedTurn(event.turnId)
             }
             const notice = noticeForEvent(event, {
               mode: conversationModeRef.current,
@@ -677,6 +695,7 @@ export function useConversationStream({
       releaseLoadPriority?.()
       releaseLoadPriority = null
       if (timer !== undefined) window.clearTimeout(timer)
+      window.clearTimeout(turnSyncTimer)
     }
   }, [
     client,

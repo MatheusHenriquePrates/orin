@@ -1373,3 +1373,15 @@ test('preferences writes are atomic (temp + rename) and serialized under concurr
     }
   })
 })
+
+test('the right-click text menu is attached to the main window only', async () => {
+  await runMainScenario(async (ctx) => {
+    await ctx.boot()
+    const loadApp = ctx.ipcHandlers.get('desktop:load-app')
+    await loadApp({ senderFrame: { url: SPLASH_URL } }, 'http://127.0.0.1:49200/')
+    assert.equal(ctx.getWindow().webContents.listenerCount('context-menu'), 1)
+    for (const other of ctx.getWindows().filter((win) => win !== ctx.getWindow())) {
+      assert.equal(other.webContents.listenerCount('context-menu'), 0)
+    }
+  })
+})
