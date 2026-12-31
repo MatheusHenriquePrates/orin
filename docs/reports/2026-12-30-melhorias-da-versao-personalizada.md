@@ -7,7 +7,7 @@ Este documento reúne o que foi mudado nesta versão, onde está cada parte no c
 
 ## Resumo
 
-- 16 PRs existem no repositório oficial: os PRs **#5 a #10** já foram aceitos; **#12, #13 e #15** estão prontos para merge com todos os testes automáticos verdes (11/11); **#11, #14 e #16** já foram atualizados para a v1.7.4 (`ddc97bad`), estão sem conflito e com a suíte automática rodando no GitHub Actions.
+- 16 PRs existem no repositório oficial: os PRs **#5 a #10** já foram aceitos; todos os 6 PRs abertos (**#11 a #16**) estão atualizados, sem conflito (`clean`) e com **11/11 jobs da CI do GitHub verdes**, prontos para merge.
 - Todas as correções de tela e desktop desenvolvidas hoje já estão aplicadas no aplicativo em uso (por troca apenas da janela, sem reiniciar o servidor) e versionadas nesta branch.
 - As correções de motor (trava de segundo plano, autonomia em ondas seguidas de subagentes, `.orin/tmp/` gravável e reconhecimento nativo de túneis/VNC) já estão nesta branch e passam a valer assim que o aplicativo compilado for instalado e o servidor reiniciado.
 
@@ -74,7 +74,7 @@ Código: `desktop/electron/context_menu.cjs`, `desktop/electron/main.cjs` e `fro
 
 ## Pull requests no repositório oficial
 
-Situação conferida em 30/12/2026 (22h49 BRT):
+Situação conferida em 30/12/2026 (23h14 BRT):
 
 | PR | Assunto | Situação |
 | --- | --- | --- |
@@ -84,25 +84,29 @@ Situação conferida em 30/12/2026 (22h49 BRT):
 | [#8](https://github.com/carlos-edu2367/orin/pull/8) | Contas por SSH e painel de cotas | Aceito |
 | [#9](https://github.com/carlos-edu2367/orin/pull/9) | Checkpoints no Windows e placa de vídeo | Aceito |
 | [#10](https://github.com/carlos-edu2367/orin/pull/10) | Barra de status e subagentes ao vivo | Aceito |
-| [#11](https://github.com/carlos-edu2367/orin/pull/11) | `agy` 1.6.6+ e porta do túnel SSH | Aberto, atualizado para v1.7.4 (`3f520540`), sem conflito, CI rodando |
-| [#12](https://github.com/carlos-edu2367/orin/pull/12) | Busca relevante e alertas do Pulse | Aberto, sem conflito, 11/11 checks verdes |
-| [#13](https://github.com/carlos-edu2367/orin/pull/13) | Abas, horário, recarregar e limites de turno | Aberto, sem conflito, 11/11 checks verdes |
-| [#14](https://github.com/carlos-edu2367/orin/pull/14) | Subagentes em segundo plano, Mapa de Agentes e bolinha | Aberto, atualizado para v1.7.4 (`2dd259f6`), sem conflito, CI rodando |
-| [#15](https://github.com/carlos-edu2367/orin/pull/15) | Troca de aba instantânea + ordem de eventos ao reabrir | Aberto, sem conflito, 11/11 checks verdes (`bf0d1983`) |
-| [#16](https://github.com/carlos-edu2367/orin/pull/16) | Autonomia em ondas seguidas, `.orin/tmp/` e túneis | Aberto, atualizado para v1.7.4 (`0c31d9e8`), sem conflito, CI rodando |
+| [#11](https://github.com/carlos-edu2367/orin/pull/11) | Auto-update controlado do `agy` e porta do túnel SSH | Aberto, atualizado para v1.7.4 (`3f520540`), sem conflito (`clean`), **11/11 checks verdes** |
+| [#12](https://github.com/carlos-edu2367/orin/pull/12) | Busca relevante e alertas do Pulse | Aberto, sem conflito (`clean`), **11/11 checks verdes** (`d1fc4d9d`) |
+| [#13](https://github.com/carlos-edu2367/orin/pull/13) | Abas, horário, recarregar e limites de turno | Aberto, sem conflito (`clean`), **11/11 checks verdes** (`c10c011c`) |
+| [#14](https://github.com/carlos-edu2367/orin/pull/14) | Subagentes em segundo plano, Mapa de Agentes e bolinha | Aberto, atualizado para v1.7.4 (`2dd259f6`), sem conflito (`clean`), **11/11 checks verdes** |
+| [#15](https://github.com/carlos-edu2367/orin/pull/15) | Troca de aba instantânea + ordem de eventos ao reabrir | Aberto, sem conflito (`clean`), **11/11 checks verdes** (`bf0d1983`) |
+| [#16](https://github.com/carlos-edu2367/orin/pull/16) | Autonomia em ondas seguidas, `.orin/tmp/` e túneis | Aberto, atualizado para v1.7.4 (`0c31d9e8`), sem conflito (`clean`), **11/11 checks verdes** |
 
 Os PRs #1 a #4 são do autor do projeto e já foram aceitos.
+
+Observações da atualização para a v1.7.4:
+
+- **PR #11:** preservada a regra *fail-closed* de `init.tools` da v1.7.4; permanecem no PR a desativação padrão de auto-update do `agy` nos processos gerenciados pelo Orin (`AGY_CLI_DISABLE_AUTO_UPDATE=true`) e a recuperação de porta ocupada no túnel reverso SSH (`10500–14900` + retry sem abrir circuit breaker).
+- **PR #16:** o travamento anterior de 6h no runner `ubuntu-latest` foi investigado e confirmado como pré-existente na `main` (mesma assinatura observada em `074795d5`, fora dos arquivos do PR, ligada à corrida no teste de WebSocket de screencast em `tests/integration/api/test_browser_screen_websocket_isolation.py`); após atualizar com a v1.7.4, o `ubuntu-latest` passou duas vezes seguidas (~12 min, 12.170 testes).
 
 ## Testes e validação
 
 - **Tela (`frontend`):** 2.499 de 2.499 testes unitários passando (383 arquivos), `tsc -b`, `eslint --max-warnings=0` e `vite build` sem erros; validação ponta a ponta em aplicativo cobrindo bolinha (15/15 checks), troca instantânea com cache, ordem da resposta final em abas longas e envio na fila com turno ativo.
 - **Desktop (`desktop`):** suítes `desktop/tests/context_menu.test.cjs` e `desktop/tests/main.test.cjs` passando.
-- **Motor (`src/agentos`):** testes direcionados das funcionalidades novas passando (`test_always_background_subagents.py`, `test_subagent_wake_waves.py`, `test_tunnel_processes_are_long_lived.py`, `test_paths.py`, `test_subagent_background_routes.py`). Nos testes existentes do motor, `tests/conftest.py` desliga a trava de segundo plano porque a maioria espera a resposta do subagente na própria chamada; o comportamento de fábrica com a trava ligada é coberto por `tests/unit/agentic/test_always_background_subagents.py`.
-- **Execução completa em CI:** para não disputar disco e CPU com as sessões locais de trabalho, as rodadas completas da suíte (~12 mil testes) e a geração do pacote Windows rodam no GitHub Actions (`Validate` e `Build fork (Windows)`).
+- **Motor (`src/agentos`):** no CI do fork (commit `09d262c2`), **todos os 5 jobs de backend** (Ubuntu + Windows 1–4, ~12 mil testes), `frontend` (Ubuntu/Windows), `desktop` (Ubuntu/Windows), `mobile` e **`Build fork (Windows)`** passaram 100%. Apenas 2 de 86 testes em `frontend-e2e` falharam na branch personalizada por esperarem elementos ocultos/recolhidos de propósito nesta versão (`code-mode-ux.spec.ts` e `extensions-handoff-projects.spec.ts`). Nos testes existentes do motor, `tests/conftest.py` desliga a trava de segundo plano porque a maioria espera a resposta do subagente na própria chamada; o comportamento de fábrica com a trava ligada é coberto por `tests/unit/agentic/test_always_background_subagents.py`.
+- **Execução completa em CI:** para não disputar disco e CPU com as sessões locais de trabalho, as rodadas completas da suíte e a geração do pacote Windows rodam no GitHub Actions (`Validate` e `Build fork (Windows)`).
 
 ## O que ainda falta
 
-1. **Concluir o CI dos PRs #11, #14 e #16:** os três já estão sem conflito em cima da v1.7.4 e aguardando o resultado final das máquinas do GitHub.
-2. **Instalar a compilação nova e reiniciar o servidor:** quando as abas de trabalho estiverem livres, instalar o pacote desta branch para ativar no motor a trava de segundo plano e a correção de permissões/túneis, aproveitando para limpar/compactar o banco local (`orin.db`, atualmente acima de 5 GB).
-3. **Trazer as versões oficiais pós-1.7.1:** incorporar as novidades da 1.7.2 a 1.7.4 na branch personalizada no próximo ciclo de atualização.
-4. **PR opcional para tela/desktop:** levar para o repositório oficial o menu de botão direito e a correção de envio em fila quando o turno inicia sozinho no servidor.
+1. **Instalar a compilação nova e reiniciar o servidor:** quando as abas de trabalho estiverem livres, instalar o pacote já compilado desta branch (`Build fork (Windows)`) para ativar no motor a trava de segundo plano e a correção de permissões/túneis, aproveitando para limpar/compactar o banco local (`orin.db`, atualmente acima de 5 GB).
+2. **Trazer as versões oficiais pós-1.7.1:** incorporar as novidades da 1.7.2 a 1.7.4 na branch personalizada no próximo ciclo de atualização (e ajustar os 2 testes E2E da branch personalizada).
+3. **PR opcional para tela/desktop:** levar para o repositório oficial o menu de botão direito e a correção de envio em fila quando o turno inicia sozinho no servidor.
