@@ -55,6 +55,9 @@ from agentos.conversations.snapshot_queries import (
     query_older_activities as _query_older_activities_impl,
     query_older_messages as _query_older_messages_impl,
 )
+from agentos.conversations.activity_prune import (
+    prune_transient_activity_events_for_engine as _prune_transient_activity_events_impl,
+)
 from agentos.conversations.resume import (
     append_resumed_turn_history,
     recent_interrupted_paused_turns as _recent_interrupted_paused_turns,
@@ -4839,38 +4842,13 @@ class PostgresChatStore:
         ``_compact_snapshot_activities`` can continue enriching ``tool.finished``
         rows with ``command`` / ``path`` metadata from ``tool.started``.
         """
-        effective_days = max(1, int(older_than_days))
-        effective_batch = max(1, int(batch_size))
-        effective_max_batches = max(1, int(max_batches))
-        cutoff = datetime.now(UTC) - timedelta(days=effective_days)
-        total_deleted = 0
-        for _ in range(effective_max_batches):
-            subq = (
-                select(conversation_activity_events.c.id)
-                .join(
-                    conversation_turns,
-                    conversation_turns.c.turn_id == conversation_activity_events.c.turn_id,
-                )
-                .where(
-                    conversation_turns.c.state.in_(("completed", "failed", "cancelled")),
-                    conversation_turns.c.finished_at.is_not(None),
-                    conversation_turns.c.finished_at < cutoff,
-                    conversation_activity_events.c.event_type.in_(TRANSIENT_SETTLED_EVENT_TYPES),
-                )
-                .order_by(conversation_activity_events.c.id)
-                .limit(effective_batch)
-            )
-            with self._engine.begin() as c:
-                result = c.execute(
-                    delete(conversation_activity_events).where(
-                        conversation_activity_events.c.id.in_(subq)
-                    )
-                )
-                batch_deleted = int(result.rowcount or 0)
-            total_deleted += batch_deleted
-            if batch_deleted < effective_batch:
-                break
-        return total_deleted
+        return _prune_transient_activity_events_impl(
+            self._engine,
+            event_types=TRANSIENT_SETTLED_EVENT_TYPES,
+            older_than_days=older_than_days,
+            batch_size=batch_size,
+            max_batches=max_batches,
+        )
 
     def request_cancel(self, conversation_id: str, user_id: str, *, keep_subagents: bool = False) -> dict[str, object]:
         """Mark the conversation's live turns as cancelling.

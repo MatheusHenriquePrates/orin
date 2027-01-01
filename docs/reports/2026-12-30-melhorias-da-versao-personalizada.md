@@ -72,6 +72,13 @@ Código: `desktop/electron/context_menu.cjs`, `desktop/electron/main.cjs` e `fro
 - Várias contas do Antigravity (local + SSH) com troca pelo chat sem perda de contexto, compatibilidade com `agy` 1.6.6+ (sem auto-atualização surpresa), leitura de cota sem pedir login novamente e porta do túnel SSH fora da faixa efêmera.
 - Busca nativa mais relevante, alertas do Pulse para abas pausadas e Git dos plugins sem abrir janela de login.
 
+### 7. Limpeza automática do SQLite sem travar o banco (`database is locked`)
+
+- **Problema:** a limpeza periódica de eventos transitórios (`prune_transient_activity_events`) fazia varredura completa em `conversation_activity_events` segurando trava de escrita por dezenas de segundos, e o scheduler disparava as 3 limpezas de forma síncrona logo no 1º segundo do boot na mesma thread do heartbeat — derrubando workers e subagentes em cascata.
+- **Solução:** a limpeza foi dividida em duas fases: Fase 1 somente leitura (sem trava de escrita) usando o índice `ix_conversation_activity_conv_type_id (conversation_id, event_type, id)` em janelas ascendentes com parada antecipada segura, e Fase 2 deletando em micro-lotes de até 500 IDs via `BEGIN IMMEDIATE` com pausas curtas (`20 ms`) no SQLite e tratamento de lock transitório sem interromper o scheduler. No scheduler, as 3 limpezas ganharam atraso inicial de 3 minutos (`PRUNE_INITIAL_DELAY_SECONDS = 180.0`) e passaram a rodar em segundo plano no `maintenance_executor`, sem bloquear heartbeats nem concorrer com `PRAGMA optimize` ou ciclos ativos do Pulse.
+
+Código: `src/agentos/conversations/activity_prune.py`, `src/agentos/conversations/chat.py`, `src/agentos/workers/scheduler.py` e `tests/unit/persistence/test_activity_prune_and_scheduler.py`.
+
 ## Pull requests no repositório oficial
 
 Situação conferida em 30/12/2026 (23h14 BRT):
